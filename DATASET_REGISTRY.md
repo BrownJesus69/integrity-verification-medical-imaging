@@ -11,7 +11,7 @@ The primary unit is the patient or source subject. "Verified" means checked from
 | Version | TCIA listing snapshot `raw/lidc-idri/metadata/series_ct_2026-11-22.json` (DateReleased fields per series) |
 | License | CC BY 3.0 (verified: `LicenseName` field on every series returned by the API, and the collection page) |
 | Access | Public NBIA v1 REST API, no login (verified 2026-11-22) |
-| Download date | 2026-11-22 (in progress) |
+| Download date | 2026-11-22 (complete) |
 | Local path | `E:/MedicalTamperData/raw/lidc-idri/` (`dicom/`, `annotations/`, `metadata/`) |
 | Online path | none (upload not authorized) |
 | Patients | 1,010 patients with CT, 1,018 CT series (8 patients have 2 CT series); 243,958 CT images. Collection page: 1,010 subjects, 244,527 images incl. DX/CR |
@@ -21,7 +21,7 @@ The primary unit is the patient or source subject. "Verified" means checked from
 | Overlap risks | CT-GAN tampered scans are derived from LIDC (R-003). LUNA16 is a subset. |
 | Citation | Armato III SG et al. (2015) Data From LIDC-IDRI. TCIA. doi:10.7937/K9/TCIA.2015.LO9QL9SX; Armato SG 3rd et al. Med Phys 38:915–931 (2011) doi:10.1118/1.3528204. Plus the TCIA acknowledgement sentence and the TCIA citation (Clark et al. 2013) |
 | Redistribution | CC BY 3.0 permits redistribution with attribution. We still will not re-host originals without approval |
-| Verification status | Pilot series verified (LIDC-IDRI-0001: 133/133 images; zip sha256 recorded). Full-collection verification pending download completion |
+| Verification status | **Complete (2026-11-22): 1,018/1,018 CT series, 0 failures.** Each series' image count matches TCIA; zip sha256 recorded per series in `logs/acquisition/lidc_idri.jsonl` (1,018 entries) and `.complete` markers. Header inventory of all 1,018 series: transfer syntax Implicit VR LE 746 / Explicit VR LE 272 (no compressed pixel data); pixel representation (16,16,signed) 731 / (16,12,unsigned) 287; `PatientIdentityRemoved=YES` in 1,018/1,018 |
 
 ## MSD Task01_BrainTumour (MRI, primary for pilot)
 | Field | Value |

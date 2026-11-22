@@ -14,7 +14,6 @@ _Last updated: 2026-11-22_
 - Data: MSD Task01 downloaded and verified. LIDC annotation files downloaded with checksums
 
 ## Active (background)
-- LIDC-IDRI full CT download (1,018 series, ~128 GB): log `E:/MedicalTamperData/logs/lidc_full_download.log`, ledger `E:/MedicalTamperData/logs/acquisition/lidc_idri.jsonl`. Resumable: re-run the same command
 - MedForge-90K brain-MRI subset download: log `E:/MedicalTamperData/logs/medforge_brain_download.log`
 
 ## Blocked / awaiting the project lead
@@ -31,7 +30,7 @@ _Last updated: 2026-11-22_
 ## Dataset status
 | Dataset | State |
 |---|---|
-| LIDC-IDRI CT | downloading (verified per series) |
+| LIDC-IDRI CT | complete: 1,018/1,018 series verified, 0 failures |
 | LIDC annotations | complete, checksummed |
 | MSD Task01 | complete, verified, CC-BY-SA 4.0 |
 | MedForge-90K | brain-MRI subset downloading; Hub release incomplete versus card |
@@ -50,7 +49,7 @@ _Last updated: 2026-11-22_
 ## Verified facts
 - The TCIA NBIA v1 API serves LIDC-IDRI without auth; CC BY 3.0 per series
 - LIDC: 1,010 CT patients / 1,018 CT series / 243,958 CT images
-- The first 101 LIDC series are uncompressed little-endian (explicit/implicit); `PatientIdentityRemoved=YES`
+- All 1,018 LIDC series are uncompressed little-endian (implicit 746 / explicit 272); `PatientIdentityRemoved=YES` in all
 - MSD Task01: 484 labelled + 266 test; CC-BY-SA 4.0; release 2.0
 - MedForge Hub commit `7bbf54f8…` lacks `real/` and 6 of 10 editors
 - CT-GAN Kaggle: 11.98 GB, AGPL-3.0
@@ -58,4 +57,3 @@ _Last updated: 2026-11-22_
 ## Unverified assumptions
 - One MSD case corresponds to one subject
 - MedForge brain-MRI originals come from a public Kaggle brain-tumour collection
-- All LIDC series use uncompressed transfer syntaxes (only 101/1,018 checked so far)

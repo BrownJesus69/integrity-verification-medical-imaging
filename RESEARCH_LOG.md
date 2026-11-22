@@ -28,3 +28,4 @@
 - **Test status:** Rust 22/22 pass (WSL; fmt + clippy `-D warnings` clean). Python 19/19 pass; ruff check and format clean.
 - **Toolchain:** VS 2022 Build Tools 17.14 (VC workload) installed on instruction (R-015 closed). Native Windows run: Rust fmt/clippy clean, 22/22 tests pass.
 - **MedForge download correction:** passing several patterns to one `hf download --include` made the CLI treat the extra values as file names, so only `flux.1-dev` was fetched while the command still reported success. The download was switched to `snapshot_download(allow_patterns=[...])`. Expected brain-MRI forgery images on the Hub: 8,104.
+- **LIDC-IDRI download complete:** 1,018/1,018 CT series, 0 failures, 1,018 ledger entries. Full header inventory: Implicit VR LE 746, Explicit VR LE 272 (no compressed syntaxes, so R-006 is mitigated); (16,16,signed) 731, (16,12,unsigned) 287; `PatientIdentityRemoved=YES` in all 1,018.
