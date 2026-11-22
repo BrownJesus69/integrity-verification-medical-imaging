@@ -1,0 +1,56 @@
+{
+  "seed": 20261122,
+  "fractions": {
+    "train": 0.7,
+    "val": 0.15,
+    "test": 0.15
+  },
+  "counts": [
+    {
+      "split": "test",
+      "stratum": "0",
+      "count": 21
+    },
+    {
+      "split": "test",
+      "stratum": "1",
+      "count": 23
+    },
+    {
+      "split": "test",
+      "stratum": "2",
+      "count": 20
+    },
+    {
+      "split": "train",
+      "stratum": "0",
+      "count": 93
+    },
+    {
+      "split": "train",
+      "stratum": "1",
+      "count": 105
+    },
+    {
+      "split": "train",
+      "stratum": "2",
+      "count": 126
+    },
+    {
+      "split": "val",
+      "stratum": "0",
+      "count": 26
+    },
+    {
+      "split": "val",
+      "stratum": "1",
+      "count": 36
+    },
+    {
+      "split": "val",
+      "stratum": "2",
+      "count": 34
+    }
+  ],
+  "sha256": "0638af08c6753a9af51353138eeb2702658d589f3b9dfb928f97b21fae703230"
+}

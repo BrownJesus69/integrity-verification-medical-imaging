@@ -15,9 +15,14 @@ version = "v1"
 cluster_distance_mm = 5.0
 
 [splits]
-version = "v1"
+version = "v2"
 seed = 20261122
 fractions = { train = 0.70, val = 0.15, test = 0.15 }
 out_dir = "configs/splits"
 force_test_file = "configs/splits/force_test_lidc.txt"
 msd_near_duplicate_r = 0.995
+# v2 (D-018): also link repeat scans of one patient, which v1 split across splits.
+# r >= msd_longitudinal_r must be corroborated by close case numbers or tumour overlap.
+msd_longitudinal_r = 0.98
+msd_longitudinal_max_gap = 10
+msd_longitudinal_min_dice = 0.3

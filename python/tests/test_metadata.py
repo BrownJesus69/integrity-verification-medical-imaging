@@ -28,7 +28,7 @@ from medtamper.data.lidc import (
     parse_lidc_xml,
     series_table,
 )
-from medtamper.data.msd import _fingerprint, case_table, near_duplicates
+from medtamper.data.msd import _fingerprint, case_table, near_duplicates, patient_links
 
 
 @pytest.fixture
@@ -288,6 +288,60 @@ def test_msd_case_metadata_and_duplicates(cfg: dict[str, Any]) -> None:
     assert len(near_duplicates(cases, 1)) == 1
 
 
+def test_patient_links_reasons(tmp_path: Path) -> None:
+    rng = np.random.default_rng(3)
+
+    def pair(r: float) -> tuple[np.ndarray, np.ndarray]:
+        u, w = rng.standard_normal((2, 2000))
+        u -= u.mean()
+        w -= w.mean()
+        w -= (w @ u) / (u @ u) * u
+        u /= np.linalg.norm(u)
+        w /= np.linalg.norm(w)
+        return u, r * u + np.sqrt(1 - r * r) * w
+
+    blob = np.zeros((4, 4, 4), dtype=np.uint8)
+    blob[:2] = 1
+    other = np.zeros_like(blob)
+    other[2:] = 1
+    spec = [  # (a, b, r, mask_a, mask_b)
+        ("BRATS_001", "BRATS_402", 0.999, blob, other),  # near-duplicate needs no corroboration
+        ("BRATS_010", "BRATS_013", 0.985, blob, other),  # close case numbers corroborate
+        ("BRATS_020", "BRATS_250", 0.985, blob, blob),  # tumour overlap corroborates
+        ("BRATS_030", "BRATS_300", 0.985, blob, other),  # uncorroborated: not linked
+        ("BRATS_040", "BRATS_041", 0.97, blob, blob),  # below the longitudinal threshold
+    ]
+    rows = []
+    for a, b, r, ma, mb in spec:
+        fa, fb = pair(r)
+        for case, fingerprint, mask in ((a, fa, ma), (b, fb, mb)):
+            nib.save(nib.Nifti1Image(mask, np.eye(4)), tmp_path / f"{case}.nii.gz")
+            rows.append(
+                {"case_id": case, "label_rel": f"{case}.nii.gz", "flair_fingerprint": fingerprint}
+            )
+    cfg = {
+        "data_root": tmp_path,
+        "splits": {
+            "msd_near_duplicate_r": 0.995,
+            "msd_longitudinal_r": 0.98,
+            "msd_longitudinal_max_gap": 10,
+            "msd_longitudinal_min_dice": 0.3,
+        },
+    }
+    links = patient_links(pd.DataFrame(rows), cfg).set_index(["case_a", "case_b"])
+    assert links.reason.to_dict() == {
+        ("BRATS_001", "BRATS_402"): "near_duplicate",
+        ("BRATS_010", "BRATS_013"): "longitudinal",
+        ("BRATS_020", "BRATS_250"): "longitudinal",
+    }
+    assert links.loc[("BRATS_010", "BRATS_013"), "case_gap"] == 3
+    assert links.loc[("BRATS_020", "BRATS_250"), "dice"] == pytest.approx(1)
+    assert links.loc[("BRATS_010", "BRATS_013"), "dice"] == 0
+    bad = {**cfg, "splits": {**cfg["splits"], "msd_longitudinal_r": 0.999}}
+    with pytest.raises(ValueError, match="longitudinal <= near"):
+        patient_links(pd.DataFrame(rows), bad)
+
+
 def test_pooling_constant_and_invalid_fingerprints() -> None:
     values = np.arange(48 * 48 * 32, dtype=float).reshape(48, 48, 32)
     pooled = values.reshape(24, 2, 24, 2, 16, 2).mean(axis=(1, 3, 5)).ravel()
@@ -330,7 +384,7 @@ def test_synthetic_pipeline_and_manifests(cfg: dict[str, Any]) -> None:
     counts = make.make(cfg)
     assert counts["count"].sum() == 4
     for dataset in ("lidc", "msd"):
-        path = cfg["splits"]["out_dir"] / f"{dataset}_v1.csv"
+        path = cfg["splits"]["out_dir"] / f"{dataset}_{cfg['splits']['version']}.csv"
         manifest = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
         assert manifest["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
         assert manifest["seed"] == cfg["splits"]["seed"]

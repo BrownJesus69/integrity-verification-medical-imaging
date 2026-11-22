@@ -1,6 +1,7 @@
 """Summarize MSD training volumes and compare pooled FLAIR fingerprints."""
 
 import json
+import re
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -116,15 +117,14 @@ def case_table(cfg: dict[str, Any], workers: int) -> pd.DataFrame:
     return result
 
 
-def near_duplicates(cases: pd.DataFrame, r_threshold: float) -> pd.DataFrame:
-    """Return Pearson-correlated pairs; constant fingerprints have no defined r."""
-    if not np.isfinite(r_threshold) or not -1 <= r_threshold <= 1:
-        raise ValueError("r_threshold must be between -1 and 1")
+def _correlations(cases: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Sorted case IDs, pairwise fingerprint Pearson r, and where r is defined."""
     ordered = cases.sort_values("case_id")
     if ordered.case_id.duplicated().any():
         raise ValueError("Repeated case ID")
+    ids = ordered.case_id.to_numpy()
     if len(ordered) < 2:
-        return pd.DataFrame(columns=["case_a", "case_b", "r"])
+        return ids, np.zeros((len(ids), len(ids))), np.zeros((len(ids), len(ids)), dtype=bool)
     vectors = np.asarray(ordered.flair_fingerprint.tolist(), dtype=float)
     if vectors.ndim != 2 or vectors.shape[1] == 0 or not np.isfinite(vectors).all():
         raise ValueError("Fingerprints must be finite, nonempty vectors of equal length")
@@ -136,6 +136,78 @@ def near_duplicates(cases: pd.DataFrame, r_threshold: float) -> pd.DataFrame:
     correlations = np.clip(normalized @ normalized.T, -1, 1)
     correlations[np.isclose(correlations, 1, atol=1e-14, rtol=0)] = 1
     valid = (norms[:, None] > 0) & (norms[None, :] > 0)
+    return ids, correlations, valid
+
+
+def near_duplicates(cases: pd.DataFrame, r_threshold: float) -> pd.DataFrame:
+    """Return Pearson-correlated pairs; constant fingerprints have no defined r."""
+    if not np.isfinite(r_threshold) or not -1 <= r_threshold <= 1:
+        raise ValueError("r_threshold must be between -1 and 1")
+    ids, correlations, valid = _correlations(cases)
+    if len(ids) < 2:
+        return pd.DataFrame(columns=["case_a", "case_b", "r"])
     i, j = np.where(np.triu((correlations >= r_threshold) & valid, k=1))
-    ids = ordered.case_id.to_numpy()
     return pd.DataFrame({"case_a": ids[i], "case_b": ids[j], "r": correlations[i, j]})
+
+
+def _case_number(case_id: str) -> int:
+    match = re.fullmatch(r"[A-Za-z]+_(\d+)", case_id)
+    if match is None:
+        raise ValueError(f"Case ID without a trailing number: {case_id}")
+    return int(match.group(1))
+
+
+def _whole_tumour(path: Path) -> np.ndarray:
+    return np.asanyarray(nib.load(path).dataobj) > 0
+
+
+def patient_links(cases: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
+    """Pairs of cases treated as one patient when splitting (MSD has no patient IDs).
+
+    - ``near_duplicate``: r >= ``msd_near_duplicate_r`` (rescaled copies of one scan).
+    - ``longitudinal``: r >= ``msd_longitudinal_r`` corroborated by a second, independent
+      signal: case numbers at most ``msd_longitudinal_max_gap`` apart (repeat scans are
+      numbered consecutively) or whole-tumour Dice >= ``msd_longitudinal_min_dice``.
+      Fingerprint similarity alone is not specific: in the BraTS 2023 identity audit (D-018)
+      every uncorroborated pair with known identities joined two different patients.
+    Linking unrelated cases only coarsens groups; missing a link would leak a patient.
+    """
+    s = cfg["splits"]
+    near, longitudinal = float(s["msd_near_duplicate_r"]), float(s["msd_longitudinal_r"])
+    min_dice, gap = float(s["msd_longitudinal_min_dice"]), int(s["msd_longitudinal_max_gap"])
+    if not all(np.isfinite(v) and -1 <= v <= 1 for v in (near, longitudinal, min_dice)):
+        raise ValueError("MSD link thresholds must be finite and within [-1, 1]")
+    if longitudinal > near:
+        raise ValueError("MSD link thresholds must satisfy longitudinal <= near")
+    if gap < 0:
+        raise ValueError("msd_longitudinal_max_gap must be nonnegative")
+    columns = ["case_a", "case_b", "r", "case_gap", "dice", "reason"]
+    ids, correlations, valid = _correlations(cases)
+    if len(ids) < 2:
+        return pd.DataFrame(columns=columns)
+    numbers = np.array([_case_number(c) for c in ids])
+    labels = cases.set_index("case_id").label_rel
+    root = Path(cfg["data_root"])
+    masks: dict[str, np.ndarray] = {}
+
+    def dice(a: str, b: str) -> float:
+        for case in (a, b):
+            if case not in masks:
+                masks[case] = _whole_tumour(root / labels[case])
+        x, y = masks[a], masks[b]
+        total = int(x.sum() + y.sum())
+        return 2 * int((x & y).sum()) / total if total else 0.0
+
+    rows = []
+    pairs = np.where(np.triu(valid & (correlations >= longitudinal), 1))
+    for i, j in zip(*pairs, strict=True):
+        r = float(correlations[i, j])
+        a, b = str(ids[i]), str(ids[j])
+        case_gap = int(abs(numbers[i] - numbers[j]))
+        if r >= near:
+            rows.append((a, b, r, case_gap, np.nan, "near_duplicate"))
+            continue
+        overlap = dice(a, b)
+        if case_gap <= gap or overlap >= min_dice:
+            rows.append((a, b, r, case_gap, overlap, "longitudinal"))
+    return pd.DataFrame(rows, columns=columns)

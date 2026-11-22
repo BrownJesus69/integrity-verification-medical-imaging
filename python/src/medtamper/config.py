@@ -93,6 +93,9 @@ def data_config(root: Path | None = None) -> dict[str, Any]:
             "out_dir",
             "force_test_file",
             "msd_near_duplicate_r",
+            "msd_longitudinal_r",
+            "msd_longitudinal_max_gap",
+            "msd_longitudinal_min_dice",
         ),
     }
     for section, keys in required.items():
@@ -122,6 +125,9 @@ def data_config(root: Path | None = None) -> dict[str, Any]:
     for section, key, lower, upper in (
         ("nodules", "cluster_distance_mm", 0, math.inf),
         ("splits", "msd_near_duplicate_r", -1, 1),
+        ("splits", "msd_longitudinal_r", -1, 1),
+        ("splits", "msd_longitudinal_max_gap", 0, math.inf),
+        ("splits", "msd_longitudinal_min_dice", 0, 1),
     ):
         value = cfg[section][key]
         if (
@@ -130,6 +136,11 @@ def data_config(root: Path | None = None) -> dict[str, Any]:
             or not lower <= value <= upper
         ):
             raise ConfigError(f"Invalid {section}.{key}")
+    splits = cfg["splits"]
+    if not isinstance(splits["msd_longitudinal_max_gap"], int):
+        raise ConfigError("splits.msd_longitudinal_max_gap must be an integer")
+    if splits["msd_longitudinal_r"] > splits["msd_near_duplicate_r"]:
+        raise ConfigError("MSD link thresholds must satisfy longitudinal <= near")
     artifact_root = data_root(base).resolve()
     for section, keys in {
         "lidc": required["lidc"],

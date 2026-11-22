@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 
 from medtamper.config import data_config
+from medtamper.data.msd import patient_links
 from medtamper.data.splits import check_no_leakage, lidc_splits, msd_splits, write_split
 
 
@@ -18,16 +19,17 @@ def make(cfg: dict[str, Any]) -> pd.DataFrame:
     series = pd.read_parquet(metadata / f"lidc_series_{mv}.parquet")
     nodules = pd.read_parquet(metadata / f"lidc_nodules_{mv}.parquet")
     cases = pd.read_parquet(metadata / f"msd_cases_{mv}.parquet")
-    duplicates = pd.read_csv(
-        metadata / f"msd_near_duplicates_{mv}.csv",
-        dtype={
-            "case_a": str,
-            "case_b": str,
-        },
-    )
+    # Near-duplicates and repeat scans of one patient share a group (D-018).
+    links = patient_links(cases, cfg)
     lidc = lidc_splits(series, nodules, cfg)
-    msd = msd_splits(cases, duplicates, cfg)
+    msd = msd_splits(cases, links, cfg)
     check_no_leakage(lidc, msd)
+    by_case = msd.set_index("id").group
+    if (links.case_a.map(by_case) != links.case_b.map(by_case)).any():
+        raise ValueError("A linked MSD pair was assigned to different groups")
+    links_path = cfg["splits"]["out_dir"] / f"msd_patient_links_{sv}.csv"
+    links_path.parent.mkdir(parents=True, exist_ok=True)
+    links.to_csv(links_path, index=False, lineterminator="\n", float_format="%.6f")
     summaries = []
     for name, frame in (("lidc", lidc), ("msd", msd)):
         write_split(frame, cfg["splits"]["out_dir"] / f"{name}_{sv}.csv")
