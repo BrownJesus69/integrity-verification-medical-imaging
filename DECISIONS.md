@@ -59,3 +59,17 @@ Format: ID, date, status, decision, alternatives, rationale, trade-offs, consequ
 ## D-010: Torch/MONAI/ONNX installation deferred to Phase 3
 - **Date:** 2026-11-22 · **Status:** Accepted
 - **Rationale:** The CUDA build must match driver 560.94. It will be pinned deliberately and verified on the GPU, rather than pulled in as a side effect of scaffolding.
+
+## D-011: Phase 1 supports native (uncompressed) DICOM transfer syntaxes only
+- **Date:** 2026-11-22 · **Status:** Accepted
+- **Decision:** Canonical pixel hashing accepts implicit and explicit VR little endian only. Everything else fails closed.
+- **Rationale:** An inventory of all 1,018 LIDC series shows 100% native syntaxes. Decoding compressed syntaxes would pull in image codec stacks, and with them a larger attack surface. It would add nothing for the current data.
+- **Consequences:** The "authorized lossless re-encoding" experiment uses implicit↔explicit VR transcoding. JPEG-lossless/JPEG2000 support is future work, gated on a dataset that needs it.
+
+## D-012: Signer public key embedded in the manifest; trust decided by the store
+- **Date:** 2026-11-22 · **Status:** Accepted
+- **Rationale:** Embedding the public key lets the verifier separate `SignatureInvalid` (the bytes were altered) from `UntrustedSigner` (the signature is valid but the key is not trusted), in the order defined in §2.1. Trust never comes from the manifest itself; only the trust store confers it.
+
+## D-013: ed25519-dalek 2.2.x instead of 3.0.0
+- **Date:** 2026-11-22 · **Status:** Accepted
+- **Rationale:** The mature, widely deployed 2.x line is preferred for the normative signature primitive. Keys are generated from a 32-byte `getrandom` seed, which avoids coupling to a specific `rand_core` version.

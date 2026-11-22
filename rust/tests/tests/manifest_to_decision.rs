@@ -11,6 +11,11 @@ fn manifest_with_schema(schema: &str) -> Vec<u8> {
             manifest_id: "m-1".into(),
             created_utc: "2026-11-22T00:00:00Z".into(),
             signer_key_id: "k-1".into(),
+            signer_public_key_hex: "00".repeat(32),
+            signer_role: "acquisition".into(),
+            canon: "test".into(),
+            modality: "CT".into(),
+            series_structure_sha256: "00".repeat(32),
             subject: Subject {
                 kind: SubjectKind::NiftiVolume,
                 study_uid: None,

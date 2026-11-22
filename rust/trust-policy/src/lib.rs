@@ -1,9 +1,11 @@
 //! Trust decisions keep cryptographic provenance separate from forensic suspicion.
 #![deny(missing_docs)]
 use serde::{Deserialize, Serialize};
+mod provenance;
+pub use provenance::*;
 
 /// Component of an object covered by an integrity digest.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HashComponent {
     /// Decoded pixel content.
     Pixel,

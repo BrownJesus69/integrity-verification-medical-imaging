@@ -32,3 +32,21 @@
 - **CT-GAN acquired and verified** (project lead downloaded; 22,768 files, 11.98 GB, CRCs OK). UIDs are re-anonymized, so the LIDC mapping needs image matching (R-003).
 - **BraTS 2023 GLI metadata:** the mapping sheet shows 1,133 subjects, 118 with two timepoints, and 285 cases linked to BraTS2017 (overlap with MSD, R-004). The large training zip is being re-fetched via the Synapse CLI (only syn51514132 is needed).
 - **Phase 1 dependency decisions:** dicom-rs core sub-crates (`dicom-object/-core/-dictionary-std` 0.10.1) instead of the umbrella crate, which avoids JPEG/EXR codecs. `ed25519-dalek` pinned to the mature 2.2.x line rather than 3.0.0; keys are seeded by `getrandom`. The dicom-rs API was verified on real LIDC files (explicit and implicit VR): raw PixelData length 524,288 = 512×512×2.
+
+## 2026-11-22 (cont.): Phase 1 integrity layer implemented and validated
+
+- Implementation was delegated with a full specification (canonical pixel/metadata/series hashing, Ed25519 manifests, trust store, ordered provenance evaluation, `keygen|hash|sign|verify|trust-store` CLI) and then reviewed line by line.
+- **Review fixes:**
+  - (1) The manifest `canon` and declared `modality` were not checked against the content. A manifest from another canonicalization would have been reported as an *integrity violation*, a false tampering claim. It is now `Malformed`.
+  - (2) Order comparison used absolute `position_index`. On real LIDC data, deleting one slice produced 119 mismatches. It now flags only objects outside the longest run of preserved relative order. Regression tests were added for deletion, insertion and moving a slice.
+- **Tests:** 58 pass (plus 1 real-data test run on demand); fmt and clippy `-D warnings` clean on native MSVC.
+- **Real-data validation (LIDC-IDRI-0001, 133 slices, on a copy, release build):** sign 1.44 s and verify 0.30 s (single run, warm cache; *not* the E9 benchmark). Manifest is 44,037 B. Clean copy → `verified` (exit 0). Results for each attack:
+
+  | Attack | Result | Mismatch reported |
+  |---|---|---|
+  | 1-bit flip of one pixel | `integrity_violation` | exactly 1: that SOPInstanceUID, `Pixel` |
+  | SliceThickness edit | `integrity_violation` | exactly 1: `Metadata` |
+  | Slice deleted | `integrity_violation` | exactly 1: the deleted UID, `SeriesStructure` |
+  | Slice duplicated | `integrity_violation` | exactly 1: `SeriesStructure` |
+
+  The audit log line contains no paths and no pixel data.

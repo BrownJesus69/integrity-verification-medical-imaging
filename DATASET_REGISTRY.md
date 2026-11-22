@@ -11,7 +11,7 @@ The primary unit is the patient or source subject. "Verified" means checked from
 | Version | TCIA listing snapshot `raw/lidc-idri/metadata/series_ct_2026-11-22.json` (DateReleased fields per series) |
 | License | CC BY 3.0 (verified: `LicenseName` field on every series returned by the API, and the collection page) |
 | Access | Public NBIA v1 REST API, no login (verified 2026-11-22) |
-| Download date | 2026-11-22 (complete) |
+| Download date | 2026-11-22 (complete; 121 GiB on disk under `dicom/`) |
 | Local path | `E:/MedicalTamperData/raw/lidc-idri/` (`dicom/`, `annotations/`, `metadata/`) |
 | Online path | none (upload not authorized) |
 | Patients | 1,010 patients with CT, 1,018 CT series (8 patients have 2 CT series); 243,958 CT images. Collection page: 1,010 subjects, 244,527 images incl. DX/CR |

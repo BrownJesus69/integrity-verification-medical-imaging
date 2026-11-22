@@ -19,11 +19,11 @@
 ### Phase 0: Repository foundation
 - [x] Git, structure, `.gitignore`, storage config
 - [x] Architecture, threat model, decisions, risks, dataset registry
-- [ ] Rust workspace and Python package compile and pass tests (trust types + decision table)
-- [ ] Initial commit
+- [x] Rust workspace and Python package compile and pass tests (trust types + decision table)
+- [x] Initial commit
 **Done when:** `cargo test --workspace` and `uv run pytest` pass, and the persistent files are complete.
 
-### Phase 1: Systems foundation (Rust)
+### Phase 1: Systems foundation (Rust) — DICOM path complete 2026-11-22; NIfTI (1b) pending
 1. dicom-rs parsing and transfer-syntax inventory of LIDC (API verified on docs.rs first)
 2. Canonicalization per `docs/architecture.md` §4: pixel, metadata and series-structure hashes; NIfTI voxel hash
 3. Manifest schema finalization, canonical bytes, Ed25519 sign/verify (`ed25519-dalek`)

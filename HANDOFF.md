@@ -3,7 +3,7 @@
 _Session end: 2026-11-22 · branch `main`_
 
 ## Objective
-Build and evaluate a provenance-aware trust architecture for CT/MRI tamper localization. Phase 0 is done. Phase 1 (Rust integrity layer) is next.
+Build and evaluate a provenance-aware trust architecture for CT/MRI tamper localization. Phases 0 and 1 (DICOM) are done. Next: Phase 1b (NIfTI hashing) and Phase 2 (metadata tables, patient-level splits, controlled tampering).
 
 ## Read first
 `PROJECT_STATE.md` → `MASTER_PLAN.md` → `docs/architecture.md` → `DECISIONS.md` → `RISKS.md` → `DATASET_REGISTRY.md`
@@ -34,7 +34,7 @@ python python/scripts/acquire/download_lidc_idri.py --all --workers 4
 ## Exact next steps
 1. Confirm the LIDC download finished: `exit=0` in the log, and 1,018 `.complete` markers. Re-run the script if anything failed.
 2. Run the full LIDC transfer-syntax/geometry inventory. Record it in RESEARCH_LOG and DATASET_REGISTRY.
-3. Phase 1 spec (`plans/` is local-only): dicom-rs API review → canonical hashing → Ed25519 manifests → trust store → 8 provenance states via CLI integration tests on fixtures generated at test time.
+3. Phase 1b: NIfTI canonicalization in `dicom-integrity` (or a sibling crate) feeding the same manifest/trust path. Then Phase 2. To demo the CLI: `medtamper-verify keygen|trust-store init|trust-store add-key|sign|verify` (see `cargo run -p verifier -- --help`).
 4. When CT-GAN arrives: verify, extract safely, map scans to LIDC patients (R-003).
 
 ## Cleanup needing an elevated (admin) PowerShell (R-016)

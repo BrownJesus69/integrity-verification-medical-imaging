@@ -1,13 +1,14 @@
-//! Command-line exercise of the trust-policy decision table.
+//! DICOM integrity verification, signing, and trust-policy commands.
 #![deny(missing_docs)]
 use clap::{Parser, Subcommand, ValueEnum};
+mod commands;
 use trust_policy::{decide, ForensicState, PolicyState, ProvenanceState};
 
 #[derive(Parser)]
 #[command(
     name = "medtamper-verify",
     version,
-    about = "Evaluate explicitly supplied trust states"
+    about = "Verify signed DICOM series and evaluate trust policy"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -15,6 +16,24 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Generate an Ed25519 key pair without overwriting existing files.
+    Keygen {
+        #[arg(long)]
+        out_dir: std::path::PathBuf,
+        #[arg(long)]
+        name: String,
+    },
+    /// Print canonical series digests.
+    Hash { series_dir: std::path::PathBuf },
+    /// Sign canonical series content.
+    Sign(commands::SignArgs),
+    /// Verify content, provenance and local trust policy.
+    Verify(commands::VerifyArgs),
+    /// Create or extend a local trust store.
+    TrustStore {
+        #[command(subcommand)]
+        command: commands::StoreCommand,
+    },
     /// Evaluate trust states; this command does not verify image content or signatures.
     Decide {
         #[arg(long, value_enum)]
@@ -49,11 +68,22 @@ enum ForensicArg {
     Inconclusive,
 }
 fn main() -> anyhow::Result<()> {
+    let command = Cli::parse().command;
+    let command = match command {
+        Commands::Decide { .. } => command,
+        other => {
+            let code = commands::run(other)?;
+            std::process::exit(code);
+        }
+    };
     let Commands::Decide {
         provenance,
         policy,
         forensic,
-    } = Cli::parse().command;
+    } = command
+    else {
+        unreachable!()
+    };
     let p = match provenance {
         ProvenanceArg::Missing => ProvenanceState::Missing,
         ProvenanceArg::Malformed => ProvenanceState::Malformed {

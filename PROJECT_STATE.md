@@ -3,7 +3,7 @@
 _Last updated: 2026-11-22_
 
 ## Current phase
-**Phase 0 (repository foundation): complete.** Phase 2 acquisition (part of the dataset foundation) is running in parallel. Next is Phase 1 (Rust integrity layer).
+**Phase 0 complete. Phase 1 (Rust integrity layer for DICOM) complete:** canonical hashing, signed manifests, trust store, all 8 provenance states, and CLI, validated on real LIDC data. Remaining Phase 1b: NIfTI canonicalization (MSD/BraTS). Phase 2 (dataset foundation) is next.
 
 ## Completed
 - Git repository, directory structure, `.gitignore`, storage config (`configs/storage.toml`, data root `E:/MedicalTamperData`)
@@ -24,7 +24,7 @@ _Last updated: 2026-11-22_
 
 ## Next actions
 1. When downloads finish: verify the LIDC ledger (1,018 complete, 0 failed); full transfer-syntax and geometry inventory; MedForge file counts
-2. Phase 1: integrate `dicom` (dicom-rs) after an API review on docs.rs; implement canonical pixel/metadata/series hashing, Ed25519 manifests, trust store, all 8 provenance states, with CLI integration tests
+2. Phase 1b: NIfTI voxel/header canonicalization for MSD/BraTS (same manifest and trust path)
 3. Phase 2: metadata tables, patient-level split (seed 20261122), pilot cohort of 30 CT + 30 MRI
 
 ## Dataset status
