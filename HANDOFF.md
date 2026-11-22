@@ -15,8 +15,8 @@ Build and evaluate a provenance-aware trust architecture for CT/MRI tamper local
 
 ## Commands
 ```powershell
-# Rust: build/test in WSL until MSVC Build Tools are installed (R-015)
-wsl -d Parrot -- bash -lc 'source ~/.cargo/env; cd "/mnt/d/Papers/Integrity Verification in Medical Imaging/rust"; CARGO_TARGET_DIR=$HOME/medtamper-target cargo test --workspace'
+# Rust (native; run from PowerShell, not Git Bash)
+cd rust; cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace
 ```
 ```powershell
 # Python (basetemp avoids the locked %TEMP%\pytest-of-adity, R-016)

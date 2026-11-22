@@ -9,7 +9,7 @@ _Last updated: 2026-11-22_
 - Git repository, directory structure, `.gitignore`, storage config (`configs/storage.toml`, data root `E:/MedicalTamperData`)
 - Persistent files: MASTER_PLAN, DECISIONS (D-001…D-010), RISKS (R-001…R-016), DATASET_REGISTRY, EXPERIMENT_REGISTRY, RESEARCH_LOG, PAPER_PLAN (claim map only), HANDOFF
 - Docs: architecture (four-channel model, 12-row decision table, canonicalization spec), threat model, dataset, evaluation protocol, reproducibility, deployment, data acquisition guide
-- Rust workspace (`manifest`, `dicom-integrity`, `trust-policy`, `inference`, `verifier`, `integration-tests`): trust types + decision table + manifest schema + CLI `decide`. **22/22 tests pass** (WSL), clippy `-D warnings` clean
+- Rust workspace (`manifest`, `dicom-integrity`, `trust-policy`, `inference`, `verifier`, `integration-tests`): trust types + decision table + manifest schema + CLI `decide`. **22/22 tests pass** natively on Windows (MSVC) and in WSL; clippy `-D warnings` clean
 - Python package `medtamper` (config, trust mirror, subpackage skeletons): **19/19 tests pass**, ruff clean, `uv.lock` committed
 - Data: MSD Task01 downloaded and verified. LIDC annotation files downloaded with checksums
 
@@ -19,7 +19,6 @@ _Last updated: 2026-11-22_
 
 ## Blocked / awaiting the project lead
 - CT-GAN (Kaggle account) and BraTS 2021 (Synapse/Aspera): manual download, see `docs/data_acquisition.md`
-- Build toolchain decision (R-015): install VS 2022 Build Tools, or keep Rust in WSL
 - Cloud uploads: **on hold until instructed** (D-006)
 - Paper drafting: **on hold until instructed** (D-007)
 - Target venue (security / medical imaging / applied AI): undecided
@@ -45,7 +44,6 @@ _Last updated: 2026-11-22_
 - Paper: not started, by instruction
 
 ## Known issues
-- Windows host lacks the MSVC linker (R-015)
 - Locked temp directories from a sandboxed process (R-016). pytest needs `--basetemp` (see HANDOFF)
 - `medtamper-verify decide` emits `null` scores for forensic states (scores are not CLI inputs yet)
 

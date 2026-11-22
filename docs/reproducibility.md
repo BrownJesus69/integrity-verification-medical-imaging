@@ -5,8 +5,11 @@
 |---|---|
 | OS | Windows 11 (WSL2 available) |
 | GPU | NVIDIA GeForce RTX 4080 Laptop GPU, 12,282 MiB, driver 560.94 |
-| Rust (Windows, MSVC target; linker missing, see RISKS R-015) | rustc 1.98.0, cargo 1.98.0 |
-| Rust (WSL Parrot, used for builds/tests now) | rustup stable, cargo 1.100.0 |
+| Rust (Windows, MSVC target, primary) | rustc 1.98.0, cargo 1.98.0 |
+| C++ toolchain | Visual Studio 2022 Build Tools 17.14 (Desktop C++ workload) |
+| Rust (WSL Parrot, secondary Linux check) | rustup stable, cargo 1.100.0 |
+
+Run `cargo` from PowerShell or cmd. In Git Bash, `/usr/bin/link` shadows the MSVC `link.exe`.
 | Python | 3.12.10, uv 0.12.7 |
 | Git | 2.55.0 |
 
