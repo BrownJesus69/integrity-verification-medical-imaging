@@ -2,7 +2,7 @@ use crate::Commands;
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
 use clap::{Args, Subcommand};
-use dicom_integrity::{digest_series, SeriesDigest};
+use dicom_integrity::{digest_path, nifti::object_ref_for, ContentDigest};
 use manifest::{
     ManifestBody, ObjectEntry, PublicKeyFile, SecretKeyFile, SignedManifest, Subject, SubjectKind,
 };
@@ -22,14 +22,20 @@ pub(crate) struct SignArgs {
     key: PathBuf,
     #[arg(long)]
     role: String,
+    /// Free-text source reference (required for DICOM; NIfTI defaults to the case id).
     #[arg(long)]
-    source_ref: String,
+    source_ref: Option<String>,
+    /// Declared modality (required for NIfTI; must match the header for DICOM).
+    #[arg(long)]
+    modality: Option<String>,
     #[arg(long, requires = "derivation")]
     parent: Option<PathBuf>,
     #[arg(long, requires = "parent")]
     derivation: Option<String>,
     #[arg(long)]
     out: Option<PathBuf>,
+    /// DICOM series directory, NIfTI case directory, or a single .nii/.nii.gz file.
+    #[arg(value_name = "PATH")]
     series_dir: PathBuf,
 }
 #[derive(Args)]
@@ -44,6 +50,8 @@ pub(crate) struct VerifyArgs {
     now: Option<String>,
     #[arg(long)]
     audit_log: Option<PathBuf>,
+    /// DICOM series directory, NIfTI case directory, or a single .nii/.nii.gz file.
+    #[arg(value_name = "PATH")]
     series_dir: PathBuf,
 }
 #[derive(Subcommand)]
@@ -90,29 +98,97 @@ fn json<T: serde::Serialize>(path: &Path, value: &T, create: bool) -> Result<()>
 fn date(value: &str) -> Result<DateTime<Utc>> {
     Ok(DateTime::parse_from_rfc3339(value)?.with_timezone(&Utc))
 }
-fn summary(d: &SeriesDigest) -> ContentSummary {
-    ContentSummary {
-        canon: d.canon.clone(),
-        study_uid: d.study_uid.clone(),
-        series_uid: d.series_uid.clone(),
-        modality: d.modality.clone(),
-        series_structure_sha256: d.series_structure_sha256.clone(),
-        objects: d
-            .instances
-            .iter()
-            .map(|o| ObjectEntry {
-                object_ref: o.object_ref.clone(),
-                pixel_sha256: o.pixel_sha256.clone(),
-                metadata_sha256: o.metadata_sha256.clone(),
-                position_index: o.position_index,
-            })
-            .collect(),
+fn summary(d: &ContentDigest) -> ContentSummary {
+    let objects = d
+        .instances()
+        .iter()
+        .map(|o| ObjectEntry {
+            object_ref: o.object_ref.clone(),
+            pixel_sha256: o.pixel_sha256.clone(),
+            metadata_sha256: o.metadata_sha256.clone(),
+            position_index: o.position_index,
+        })
+        .collect();
+    match d {
+        ContentDigest::DicomSeries(s) => ContentSummary {
+            canon: s.canon.clone(),
+            kind: SubjectKind::DicomSeries,
+            study_uid: Some(s.study_uid.clone()),
+            series_uid: Some(s.series_uid.clone()),
+            case_id: None,
+            modality: Some(s.modality.clone()),
+            series_structure_sha256: s.series_structure_sha256.clone(),
+            objects,
+        },
+        ContentDigest::NiftiSet(n) => ContentSummary {
+            canon: n.canon.clone(),
+            kind: SubjectKind::NiftiVolume,
+            study_uid: None,
+            series_uid: None,
+            case_id: Some(n.case_id.clone()),
+            modality: None,
+            series_structure_sha256: n.series_structure_sha256.clone(),
+            objects,
+        },
+    }
+}
+/// Default manifest path: `<dir>/medtamper.manifest.json`, or for a single NIfTI file
+/// the sibling `<object_ref>.medtamper.json`.
+fn default_manifest(path: &Path) -> PathBuf {
+    if path.is_file() {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        path.with_file_name(format!("{}.medtamper.json", object_ref_for(name)))
+    } else {
+        path.join("medtamper.manifest.json")
     }
 }
 fn sign(args: SignArgs) -> Result<()> {
     let key: SecretKeyFile = serde_json::from_slice(&read(&args.key)?)?;
-    let d = digest_series(&args.series_dir)?;
+    let d = digest_path(&args.series_dir)?;
     let content = summary(&d);
+    let (subject, modality) = match &d {
+        ContentDigest::DicomSeries(s) => {
+            if args.modality.as_deref().is_some_and(|m| m != s.modality) {
+                bail!(
+                    "--modality {:?} does not match the DICOM header ({:?})",
+                    args.modality,
+                    s.modality
+                );
+            }
+            let Some(source_ref) = args.source_ref else {
+                bail!("--source-ref is required for DICOM content");
+            };
+            (
+                Subject {
+                    kind: SubjectKind::DicomSeries,
+                    study_uid: Some(s.study_uid.clone()),
+                    series_uid: Some(s.series_uid.clone()),
+                    source_ref,
+                },
+                s.modality.clone(),
+            )
+        }
+        ContentDigest::NiftiSet(n) => {
+            let Some(modality) = args.modality else {
+                bail!("--modality is required for NIfTI content (it is not recorded in the file)");
+            };
+            if args.source_ref.as_deref().is_some_and(|r| r != n.case_id) {
+                bail!("--source-ref must equal the NIfTI case id {:?}", n.case_id);
+            }
+            (
+                Subject {
+                    kind: SubjectKind::NiftiVolume,
+                    study_uid: None,
+                    series_uid: None,
+                    source_ref: n.case_id.clone(),
+                },
+                modality,
+            )
+        }
+    };
     let parent = args
         .parent
         .as_ref()
@@ -125,15 +201,10 @@ fn sign(args: SignArgs) -> Result<()> {
         signer_key_id: key.key_id.clone(),
         signer_public_key_hex: key.public_key_hex.clone(),
         signer_role: args.role,
-        canon: d.canon,
-        subject: Subject {
-            kind: SubjectKind::DicomSeries,
-            study_uid: Some(d.study_uid),
-            series_uid: Some(d.series_uid),
-            source_ref: args.source_ref,
-        },
-        modality: d.modality,
-        series_structure_sha256: d.series_structure_sha256,
+        canon: d.canon().into(),
+        subject,
+        modality,
+        series_structure_sha256: d.series_structure_sha256().into(),
         objects: content.objects,
         parent_manifest_id: parent.map(|p| p.body.manifest_id),
         derivation: args.derivation,
@@ -141,7 +212,7 @@ fn sign(args: SignArgs) -> Result<()> {
     json(
         &args
             .out
-            .unwrap_or_else(|| args.series_dir.join("medtamper.manifest.json")),
+            .unwrap_or_else(|| default_manifest(&args.series_dir)),
         &manifest::sign(body, &key)?,
         false,
     )
@@ -150,7 +221,7 @@ fn optional_read(path: Option<&Path>) -> Result<Option<Vec<u8>>> {
     path.map(read).transpose()
 }
 fn verify(args: VerifyArgs) -> Result<i32> {
-    let d = match digest_series(&args.series_dir) {
+    let d = match digest_path(&args.series_dir) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("{e}");
@@ -164,7 +235,7 @@ fn verify(args: VerifyArgs) -> Result<i32> {
         .map(date)
         .transpose()?
         .unwrap_or_else(Utc::now);
-    let default = args.series_dir.join("medtamper.manifest.json");
+    let default = default_manifest(&args.series_dir);
     let path = if let Some(p) = args.manifest.as_deref() {
         Some(p)
     } else {
@@ -184,7 +255,7 @@ fn verify(args: VerifyArgs) -> Result<i32> {
             .as_deref()
             .and_then(|b| SignedManifest::from_json(b).ok())
             .map(|m| m.body.manifest_id);
-        let line = serde_json::json!({"timestamp_utc":now.to_rfc3339_opts(SecondsFormat::Secs,true),"verifier_version":env!("CARGO_PKG_VERSION"),"study_uid":d.study_uid,"series_uid":d.series_uid,"manifest_id":id,"action":decision.action,"label":decision.label,"basis":decision.basis,"provenance":decision.provenance,"policy":decision.policy});
+        let line = serde_json::json!({"timestamp_utc":now.to_rfc3339_opts(SecondsFormat::Secs,true),"verifier_version":env!("CARGO_PKG_VERSION"),"study_uid":content.study_uid,"series_uid":content.series_uid,"case_id":content.case_id,"manifest_id":id,"action":decision.action,"label":decision.label,"basis":decision.basis,"provenance":decision.provenance,"policy":decision.policy});
         let mut f = OpenOptions::new().create(true).append(true).open(path)?;
         let mut encoded = serde_json::to_vec(&line)?;
         encoded.push(b'\n');
@@ -277,7 +348,7 @@ pub(crate) fn run(command: Commands) -> Result<i32> {
             println!("{}", pk.key_id);
         }
         Commands::Hash { series_dir } => {
-            println!("{}", serde_json::to_string(&digest_series(&series_dir)?)?)
+            println!("{}", serde_json::to_string(&digest_path(&series_dir)?)?)
         }
         Commands::Sign(args) => sign(args)?,
         Commands::Verify(args) => return verify(args),

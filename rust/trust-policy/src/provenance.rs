@@ -1,7 +1,7 @@
 //! Trust store loading and ordered provenance evaluation.
 use crate::{ContentMismatch, HashComponent, PolicyState, ProvenanceState};
 use chrono::{DateTime, Duration, Utc};
-use manifest::{ManifestError, ObjectEntry, SignedManifest};
+use manifest::{ManifestError, ObjectEntry, SignedManifest, Subject, SubjectKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -64,12 +64,17 @@ pub struct TrustedKey {
 pub struct ContentSummary {
     /// Canonicalization identifier that produced these digests.
     pub canon: String,
-    /// Study identifier.
-    pub study_uid: String,
-    /// Series identifier.
-    pub series_uid: String,
-    /// Content modality.
-    pub modality: String,
+    /// Kind of content; must match the manifest subject kind.
+    pub kind: SubjectKind,
+    /// Study identifier (DICOM only).
+    pub study_uid: Option<String>,
+    /// Series identifier (DICOM only).
+    pub series_uid: Option<String>,
+    /// Case identifier (NIfTI only); binds the manifest `subject.source_ref`.
+    pub case_id: Option<String>,
+    /// Intrinsic modality when the format records one (DICOM); `None` for NIfTI,
+    /// whose modality is only the signer's declaration.
+    pub modality: Option<String>,
     /// Ordered membership digest.
     pub series_structure_sha256: String,
     /// Content object digests, retaining duplicate references.
@@ -164,6 +169,18 @@ fn policy(
         }
     }
     PolicyState::Compliant
+}
+/// Subject binding: DICOM manifests bind Study/Series Instance UIDs; NIfTI manifests,
+/// which have no intrinsic identifiers, bind `source_ref` to the case identifier.
+fn binding_mismatch(subject: &Subject, content: &ContentSummary) -> Option<&'static str> {
+    match subject.kind {
+        SubjectKind::DicomSeries => (subject.study_uid != content.study_uid
+            || subject.series_uid != content.series_uid
+            || content.study_uid.is_none())
+        .then_some("study/series identifier mismatch"),
+        SubjectKind::NiftiVolume => (content.case_id.as_deref() != Some(&subject.source_ref))
+            .then_some("case identifier mismatch"),
+    }
 }
 /// Mark the members of one longest strictly increasing subsequence (O(n log n)).
 fn in_longest_increasing_run(values: &[u32]) -> Vec<bool> {
@@ -297,19 +314,31 @@ pub fn evaluate_provenance(
             PolicyState::Compliant,
         );
     }
-    if m.body.modality != content.modality {
+    if m.body.subject.kind != content.kind {
+        return (malformed("subject kind mismatch"), PolicyState::Compliant);
+    }
+    if content
+        .modality
+        .as_deref()
+        .is_some_and(|actual| actual != m.body.modality)
+    {
         return (
             malformed("declared modality does not match content"),
             PolicyState::Compliant,
         );
     }
-    if created.signed_duration_since(now) > Duration::minutes(5)
-        || m.body.subject.study_uid.as_deref() != Some(&content.study_uid)
-        || m.body.subject.series_uid.as_deref() != Some(&content.series_uid)
-    {
+    if created.signed_duration_since(now) > Duration::minutes(5) {
         return (
             ProvenanceState::Replayed {
-                reason: "future timestamp or subject mismatch".into(),
+                reason: "manifest created in the future".into(),
+            },
+            PolicyState::Compliant,
+        );
+    }
+    if let Some(reason) = binding_mismatch(&m.body.subject, content) {
+        return (
+            ProvenanceState::Replayed {
+                reason: reason.into(),
             },
             PolicyState::Compliant,
         );
@@ -336,8 +365,8 @@ pub fn evaluate_provenance(
                 PolicyState::Compliant,
             );
         }
-        if parent.body.subject.study_uid != m.body.subject.study_uid
-            || parent.body.subject.series_uid != m.body.subject.series_uid
+        if parent.body.subject.kind != m.body.subject.kind
+            || binding_mismatch(&parent.body.subject, content).is_some()
         {
             return (
                 ProvenanceState::Replayed {

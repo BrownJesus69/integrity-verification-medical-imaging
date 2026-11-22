@@ -73,3 +73,14 @@ Format: ID, date, status, decision, alternatives, rationale, trade-offs, consequ
 ## D-013: ed25519-dalek 2.2.x instead of 3.0.0
 - **Date:** 2026-11-22 · **Status:** Accepted
 - **Rationale:** The mature, widely deployed 2.x line is preferred for the normative signature primitive. Keys are generated from a 32-byte `getrandom` seed, which avoids coupling to a specific `rand_core` version.
+
+## D-014: NIfTI identity, binding and modality
+- **Date:** 2026-11-22 · **Status:** Accepted
+- **Decision:** NIfTI objects are identified by file stem; a manifest binds to the case id (file stem or directory name). Modality must be declared at signing (`--modality`) and is checked only against the key's authorized modalities.
+- **Rationale:** NIfTI carries no study, series or modality identifiers. The case id is the only stable identity available, and stripping the extension makes `.nii`↔`.nii.gz` a verifiable lossless derivation.
+- **Trade-off:** Renaming a case directory breaks binding (it appears as `Replayed`). This is intended: a renamed case is a different subject claim.
+
+## D-015: Phase 1b implemented directly after a failed delegation
+- **Date:** 2026-11-22 · **Status:** Accepted
+- **Context:** The second delegated run could not write to the workspace (its sandbox denied writes), and no changes landed. The sandbox configuration was left unchanged; it is the project lead's setting.
+- **Decision:** Phase 1b was implemented and reviewed directly against the same written specification.

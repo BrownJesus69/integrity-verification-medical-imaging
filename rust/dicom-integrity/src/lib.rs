@@ -64,6 +64,82 @@ pub enum IntegrityError {
         /// Underlying failure.
         reason: String,
     },
+    /// A directory mixes DICOM and NIfTI files.
+    #[error("directory mixes DICOM and NIfTI files: {0}")]
+    MixedContent(PathBuf),
+    /// Two files map to the same object reference.
+    #[error("duplicate object reference: {0}")]
+    DuplicateObject(String),
+    /// A recognised but unsupported file format or datatype.
+    #[error("unsupported format: {0}")]
+    UnsupportedFormat(String),
+    /// Voxel data is shorter than the header declares.
+    #[error("malformed voxel data at {0}")]
+    MalformedVoxelData(PathBuf),
+}
+pub mod nifti;
+pub use nifti::{digest_nifti_set, NiftiSetDigest, NIFTI_CANON};
+
+/// Content digest of either supported format.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum ContentDigest {
+    /// A DICOM series.
+    DicomSeries(SeriesDigest),
+    /// A NIfTI file or a directory of NIfTI files.
+    NiftiSet(NiftiSetDigest),
+}
+impl ContentDigest {
+    /// Canonicalization identifier.
+    pub fn canon(&self) -> &str {
+        match self {
+            Self::DicomSeries(d) => &d.canon,
+            Self::NiftiSet(d) => &d.canon,
+        }
+    }
+    /// Instance digests in position order.
+    pub fn instances(&self) -> &[InstanceDigest] {
+        match self {
+            Self::DicomSeries(d) => &d.instances,
+            Self::NiftiSet(d) => &d.instances,
+        }
+    }
+    /// Structure digest.
+    pub fn series_structure_sha256(&self) -> &str {
+        match self {
+            Self::DicomSeries(d) => &d.series_structure_sha256,
+            Self::NiftiSet(d) => &d.series_structure_sha256,
+        }
+    }
+}
+
+/// Digest a path: a `.nii`/`.nii.gz` file, or a directory holding only DICOM (`.dcm`)
+/// or only NIfTI files (non-recursive). Mixed directories fail with `MixedContent`.
+pub fn digest_path(path: &Path) -> Result<ContentDigest, IntegrityError> {
+    let meta = fs::metadata(path).map_err(|e| invalid(path, e))?;
+    if meta.is_file() {
+        return digest_nifti_set(path).map(ContentDigest::NiftiSet);
+    }
+    let (mut dcm, mut nii) = (false, false);
+    for e in fs::read_dir(path).map_err(|e| invalid(path, e))? {
+        let e = e.map_err(|e| invalid(path, e))?;
+        if !e
+            .file_type()
+            .map_err(|err| invalid(&e.path(), err))?
+            .is_file()
+        {
+            continue;
+        }
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        dcm |= name.to_ascii_lowercase().ends_with(".dcm");
+        nii |= nifti::is_nifti_name(&name);
+    }
+    match (dcm, nii) {
+        (true, true) => Err(IntegrityError::MixedContent(path.into())),
+        (false, true) => digest_nifti_set(path).map(ContentDigest::NiftiSet),
+        _ => digest_series(path).map(ContentDigest::DicomSeries),
+    }
 }
 /// Supported content hash algorithms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

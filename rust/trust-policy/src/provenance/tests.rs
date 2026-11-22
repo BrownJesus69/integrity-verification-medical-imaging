@@ -23,9 +23,11 @@ impl Fixture {
         }];
         let content = ContentSummary {
             canon: "test".into(),
-            study_uid: "2.25.1".into(),
-            series_uid: "2.25.2".into(),
-            modality: "CT".into(),
+            kind: SubjectKind::DicomSeries,
+            study_uid: Some("2.25.1".into()),
+            series_uid: Some("2.25.2".into()),
+            case_id: None,
+            modality: Some("CT".into()),
             series_structure_sha256: "33".repeat(32),
             objects: objects.clone(),
         };
@@ -39,8 +41,8 @@ impl Fixture {
             canon: "test".into(),
             subject: Subject {
                 kind: SubjectKind::DicomSeries,
-                study_uid: Some(content.study_uid.clone()),
-                series_uid: Some(content.series_uid.clone()),
+                study_uid: content.study_uid.clone(),
+                series_uid: content.series_uid.clone(),
                 source_ref: "test".into(),
             },
             modality: "CT".into(),
@@ -255,12 +257,12 @@ fn policy_role_modality_and_first_violation() {
     f.body.signer_role = "derivation".into();
     // Content and declaration agree on MR; the key is authorized for CT only.
     f.body.modality = "MR".into();
-    f.content.modality = "MR".into();
+    f.content.modality = Some("MR".into());
     assert_eq!(f.eval().1, violation("signer_role_not_authorized"));
     f.body.signer_role = "acquisition".into();
     assert_eq!(f.eval().1, violation("modality_not_authorized"));
     f.body.modality = "CT".into();
-    f.content.modality = "CT".into();
+    f.content.modality = Some("CT".into());
     f.store.keys[0].roles = vec!["archive".into()];
     assert_eq!(f.eval().1, violation("signer_role_not_authorized"));
     f.body.signer_role = "archive".into();
@@ -444,4 +446,45 @@ fn longest_increasing_run_marks_members() {
         vec![true, false, true, true, true]
     );
     assert!(in_longest_increasing_run(&[]).is_empty());
+}
+
+fn nifti_fixture() -> Fixture {
+    let mut f = Fixture::new();
+    f.content.kind = SubjectKind::NiftiVolume;
+    f.content.study_uid = None;
+    f.content.series_uid = None;
+    f.content.case_id = Some("BRATS_001".into());
+    f.content.modality = None;
+    f.body.subject = Subject {
+        kind: SubjectKind::NiftiVolume,
+        study_uid: None,
+        series_uid: None,
+        source_ref: "BRATS_001".into(),
+    };
+    f.body.modality = "MR".into();
+    f.store.keys[0].modalities = vec!["MR".into()];
+    f
+}
+#[test]
+fn nifti_binds_case_identifier() {
+    let mut f = nifti_fixture();
+    assert_eq!(f.eval(), (ProvenanceState::Valid, PolicyState::Compliant));
+    f.content.case_id = Some("BRATS_002".into());
+    assert!(matches!(f.eval().0, ProvenanceState::Replayed { .. }));
+}
+#[test]
+fn subject_kind_must_match_content_kind() {
+    let mut f = nifti_fixture();
+    f.content.kind = SubjectKind::DicomSeries;
+    assert!(matches!(f.eval().0, ProvenanceState::Malformed { .. }));
+}
+#[test]
+fn nifti_declared_modality_still_governed_by_key() {
+    // No intrinsic modality to cross-check, but the key must authorize the declaration.
+    let mut f = nifti_fixture();
+    f.store.keys[0].modalities = vec!["CT".into()];
+    assert_eq!(
+        f.eval(),
+        (ProvenanceState::Valid, violation("modality_not_authorized"))
+    );
 }

@@ -50,3 +50,17 @@
   | Slice duplicated | `integrity_violation` | exactly 1: `SeriesStructure` |
 
   The audit log line contains no paths and no pixel data.
+
+## 2026-11-22 (cont.): Phase 1b NIfTI integrity; LIDC hash index; CT-GAN exact-match attempt
+
+- **LIDC canonical hash index:** all 1,018 series hashed with `medtamper-verify hash` (6 workers): 0 errors, 6 min 38 s wall for ~130 GB (≈330 MB/s aggregate; likely disk-bound). Stored at `derived/hash_index/lidc/<SeriesUID>.json`.
+- **CT-GAN → LIDC exact matching:** canonical slice-hash lookup links only 1/100 CT-GAN scans (34/133 slices). CT-GAN rewrote pixel values as well as UIDs, so R-003 needs HU/geometry-based matching.
+- **Phase 1b:** the delegated run could not write (sandbox), so it was implemented directly from the spec (D-015).
+  - **Built:** NIfTI-1 streaming canonicalization, dispatcher `digest_path`, generalized `ContentSummary` (kind/UIDs/case id/optional modality), and CLI support (`--modality` required for NIfTI; default sidecar `<stem>.medtamper.json`; audit `case_id`).
+  - **Tests:** 78 pass, plus 2 real-data tests run on demand. The DICOM structure hash of LIDC-IDRI-0001 is unchanged versus the pre-refactor index.
+- **Real MSD validation (BRATS_001, 240×240×155×4 float32, 142 MB decompressed):**
+  - Clean file → `verified`.
+  - +1.0 on a single voxel (971→972) → `integrity_violation` with exactly one mismatch (`BRATS_001`, `Pixel`).
+  - `.nii.gz` and its decompressed `.nii` give identical hashes.
+  - Sign and verify ≈0.16 s each (single run); manifest 1,209 B.
+  - The label file (uint8) also round-trips.

@@ -8,7 +8,7 @@ use trust_policy::{decide, ForensicState, PolicyState, ProvenanceState};
 #[command(
     name = "medtamper-verify",
     version,
-    about = "Verify signed DICOM series and evaluate trust policy"
+    about = "Sign and verify DICOM series and NIfTI volumes and evaluate trust policy"
 )]
 struct Cli {
     #[command(subcommand)]
