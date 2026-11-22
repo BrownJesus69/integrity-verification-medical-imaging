@@ -51,9 +51,8 @@ _Last updated: 2026-11-22_
 - LIDC: 1,010 CT patients / 1,018 CT series / 243,958 CT images
 - All 1,018 LIDC series are uncompressed little-endian (implicit 746 / explicit 272); `PatientIdentityRemoved=YES` in all
 - MSD Task01: 484 labelled + 266 test; CC-BY-SA 4.0; release 2.0
-- MedForge Hub commit `7bbf54f8…` lacks `real/` and 6 of 10 editors
+- MedForge Hub commit `7bbf54f8…` has `real/` and 10 editors (an earlier claim otherwise came from a truncated listing); MSD Task01 = 343 independent subjects (162 duplicate pairs)
 - CT-GAN Kaggle: 11.98 GB, AGPL-3.0
 
 ## Unverified assumptions
-- One MSD case corresponds to one subject
 - MedForge brain-MRI originals come from a public Kaggle brain-tumour collection

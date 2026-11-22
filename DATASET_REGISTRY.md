@@ -33,7 +33,7 @@ The primary unit is the patient or source subject. "Verified" means checked from
 | Access | Public HTTPS |
 | Download date | 2026-11-22 (complete; extracted without macOS `._*` metadata files) |
 | Local path | `E:/MedicalTamperData/raw/msd/Task01_BrainTumour/` (`imagesTr` 484, `labelsTr` 484, `imagesTs` 266) |
-| Subjects | 484 labelled training cases + 266 unlabelled test cases (case IDs `BRATS_###`). **Unverified assumption:** one case = one distinct subject. BraTS-era data may contain multiple time points per patient, and MSD gives no patient mapping. Only the 484 labelled cases are used (labels are needed for lesion-aware tampering) |
+| Subjects | 484 labelled training cases + 266 unlabelled test cases (case IDs `BRATS_###`). **Verified 2026-11-22: cases are NOT independent subjects.** 162 near-duplicate pairs (FLAIR fingerprint r >= 0.995; spot checks show the same volume linearly rescaled, r = 1.000000, with identical labels) collapse the 484 labelled cases into **343 independent subject groups**; splits are made by group (`configs/splits/msd_v1.csv`). Only the 484 labelled cases are used |
 | Modality / format | multi-parametric MRI (FLAIR, T1w, T1gd, T2w), 4D NIfTI; labels 0 background, 1 edema, 2 non-enhancing tumour, 3 enhancing tumour |
 | Overlap risks | Derived from BraTS 2016/2017, so it overlaps BraTS 2021 (R-004) |
 | Citation | Antonelli M. et al. The Medical Segmentation Decathlon. Nat Commun 13, 4128 (2022). Simpson A.L. et al. arXiv:1902.09063 (2019). Plus BraTS source citations |
