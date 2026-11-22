@@ -65,10 +65,10 @@ The primary unit is the patient or source subject. "Verified" means checked from
 | License | GNU AGPL-3.0 (Kaggle metadata, verified 2026-11-22) |
 | Size | 11.98 GB uncompressed (Kaggle metadata); the download button shows ~6 GB (compressed archive) |
 | Access | Kaggle account required. **Manual download by the project lead** (`docs/data_acquisition.md` §B1) |
-| Local path | `E:/MedicalTamperData/raw/ct-gan/` (pending) |
+| Local path | `E:/MedicalTamperData/raw/ct-gan/archive.zip` (sha256 `c6960cd4e00b1ecc932c2643539ee30dec1a67c2553d7a923187e93848a986e8`, 6,432,255,707 B); extracted to `raw/ct-gan/extracted/` (22,768 files, 11,975,664,136 B, all CRCs OK, no unsafe paths) |
 | Overlap risks | Source scans come from LIDC-IDRI, so their patients must be excluded from LIDC training/validation (R-003) |
 | Citation | Mirsky Y. et al., CT-GAN: Malicious Tampering of 3D Medical Imagery using Deep Learning, USENIX Security 2019 (arXiv:1901.03597) |
-| Verification status | blocked: awaiting manual download |
+| Verification status | Downloaded 2026-11-22 by the project lead and verified. 100 scans: `CT_Scans/EXP1_blind` 80, `EXP2_open` 20, all Explicit VR LE; `labels_exp1.csv` (133 rows) / `labels_exp2.csv` (36 rows) with columns type, uuid, slice, x, y; reviewer/AI response CSVs. **UIDs were re-anonymized**: 0/100 scans map to LIDC via Study/Series UID (R-003). A partial manual extraction at `raw/ct-gan/CT_Scans/` (1 file) is unused |
 
 ## BraTS 2021 (MRI expansion; optional)
 | Field | Value |
@@ -79,7 +79,7 @@ The primary unit is the patient or source subject. "Verified" means checked from
 | Subjects | 1,480 on TCIA (page) |
 | Overlap risks | Overlaps MSD Task01 (R-004) |
 | Citation | Baid U. et al. (2023) TCIA doi:10.7937/jc8x-9874; Baid et al. arXiv:2107.02314; Menze et al. IEEE TMI 2015 doi:10.1109/TMI.2014.2377694; Bakas et al. Sci Data 2017 doi:10.1038/sdata.2017.117 |
-| Verification status | not downloaded |
+| Verification status | Download in progress (project lead). Metadata bundle verified (MD5 vs Synapse `manifest.csv`): `BraTS2023_2017_GLI_Mapping.xlsx` lists 1,255 cases / **1,133 subjects (118 with a second timepoint `-001`)**; 285 cases carry a BraTS2017 ID and 30 are 'priorToBraTS2017', so they are candidate overlaps with MSD Task01 (R-004). Splits must group timepoints by subject |
 
 ## Not used / unverified
 - **LUNA16:** subset of LIDC-IDRI; redundant (D-005).

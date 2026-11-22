@@ -11,10 +11,18 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
 clap.workspace = true
+dicom-integrity.workspace = true
+manifest.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 trust-policy = { workspace = true }
 
 [dev-dependencies]
 assert_cmd.workspace = true
+dicom-core.workspace = true
+dicom-dictionary-std.workspace = true
+dicom-object.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true

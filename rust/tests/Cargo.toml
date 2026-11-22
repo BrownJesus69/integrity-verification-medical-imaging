@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dev-dependencies]
+dicom-integrity.workspace = true
 manifest.workspace = true
 serde_json.workspace = true
 trust-policy.workspace = true
