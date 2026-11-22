@@ -23,7 +23,7 @@ The LIDC script is resumable. Re-running it skips series that already have a `.c
 **Option 1: browser (simplest)**
 1. Sign in at https://www.kaggle.com (or create a free account).
 2. Open https://www.kaggle.com/datasets/ymirsky/medical-deepfakes-lung-cancer.
-3. Click **Download** (top right) and save the zip (~12 GB).
+3. Click **Download** (top right) and save the zip. The button shows about 6 GB: that is the compressed archive. The 11.98 GB in the metadata is the uncompressed total. After extraction we check that the total is about 12 GB.
 4. Create `E:\MedicalTamperData\raw\ct-gan\` and move the zip there. Do **not** extract it yourself. Tell me it's there, and I will verify, extract (with path-traversal checks) and register it.
 
 **Option 2: command line**
@@ -40,14 +40,16 @@ The LIDC script is resumable. Re-running it skips series that already have a `.c
 - **License (TCIA page):** CC BY 4.0. **Format:** NIfTI, 240×240×155, four sequences (T1, T1Gd, T2, FLAIR) + segmentation labels.
 - **Note:** MSD Task01 (already downloading) is built from BraTS 2016/2017, so the two overlap in subjects. BraTS 2021 is for *expansion*. We will not mix it with MSD without de-duplication.
 
-**Route 1: Synapse (only the Task 1 training data, roughly 12 GB)**
-1. Create an account at https://www.synapse.org.
-2. Open the BraTS 2021 project https://www.synapse.org/#!Synapse:syn25829067/wiki/ and accept its terms if prompted.
-3. Fill in the BraTS data-access Google form linked from the challenge page: https://forms.gle/FRabNXU3LL5trypm9.
-4. When access is granted, download the **Task 1 training data** archive from the project's Files tab.
-5. Put the archive, unextracted, in `E:\MedicalTamperData\raw\brats2021\` and tell me.
+**Route 1 (recommended): Synapse, via the BraTS 2023 Adult Glioma (BraTS-GLI) dataset**
+The BraTS 2021 Synapse project (syn25829067) is archived and no longer serves data (checked 2026-11-22). The BraTS 2023 Challenge page states that its Adult Glioma training and validation data are the same cases as BraTS 2021 (1,251 training subjects). One label changed: enhancing tumour is now `3` instead of `4`. The license is **CC BY-NC 4.0** (non-commercial; acceptable for this research).
+1. Sign in at https://www.synapse.org.
+2. Open the BraTS 2023 data folder https://www.synapse.org/Synapse:syn64952532.
+3. Click **Request to Download** in the sidebar. Read the post-challenge terms and accept them if you agree (you accept them, not us).
+4. In the Data folder, download **only the Adult Glioma (GLI) training-data zip**, named like `ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData.zip`. Skip the validation zip (it has no labels) and the MEN/MET/PED/SSA sets.
+5. Put the zip, unextracted, in `E:\MedicalTamperData\raw\brats2023-gli\` and tell me.
+Do **not** use the BraTS 2024/2025 GLI sets: they add post-treatment scans and use different preprocessing.
 
-**Route 2: TCIA via IBM Aspera (no registration stated on the page, but the package is 142 GB and includes classification DICOMs)**
+**Route 2 (alternative, CC BY 4.0): TCIA via IBM Aspera.** No registration is stated on the page, but the package is 142 GB and includes classification DICOMs.
 1. Install IBM Aspera Connect (the TCIA page prompts you for it).
 2. On the TCIA BraTS 2021 page, click the download for "Challenge data both tasks".
 3. Save to `E:\MedicalTamperData\raw\brats2021-tcia\` and tell me. Also download the ID crosswalk `BraTS2021_MappingToTCIA.xlsx` from the same page.

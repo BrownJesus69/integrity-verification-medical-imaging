@@ -63,7 +63,7 @@ The primary unit is the patient or source subject. "Verified" means checked from
 |---|---|
 | Official source | https://github.com/ymirsky/CT-GAN · https://www.kaggle.com/datasets/ymirsky/medical-deepfakes-lung-cancer |
 | License | GNU AGPL-3.0 (Kaggle metadata, verified 2026-11-22) |
-| Size | 11.98 GB (Kaggle metadata) |
+| Size | 11.98 GB uncompressed (Kaggle metadata); the download button shows ~6 GB (compressed archive) |
 | Access | Kaggle account required. **Manual download by the project lead** (`docs/data_acquisition.md` §B1) |
 | Local path | `E:/MedicalTamperData/raw/ct-gan/` (pending) |
 | Overlap risks | Source scans come from LIDC-IDRI, so their patients must be excluded from LIDC training/validation (R-003) |
@@ -75,7 +75,7 @@ The primary unit is the patient or source subject. "Verified" means checked from
 |---|---|
 | Official source | https://www.med.upenn.edu/cbica/brats2021/ · TCIA https://www.cancerimagingarchive.net/analysis-result/rsna-asnr-miccai-brats-2021/ (DOI 10.7937/jc8x-9874) |
 | License | CC BY 4.0 (TCIA page) |
-| Access | Synapse registration + Google form, or TCIA IBM Aspera package (142 GB). **Manual** (`docs/data_acquisition.md` §B2) |
+| Access | BraTS 2021 Synapse project (syn25829067) is archived and serves no data (checked 2026-11-22). Recommended: the BraTS 2023 Adult Glioma (BraTS-GLI) training set on Synapse (syn64952532). Its challenge page states it contains the same cases as BraTS 2021, with ET relabelled 4→3; post-challenge terms; **CC BY-NC 4.0**. Alternative: TCIA IBM Aspera package (142 GB, CC BY 4.0). **Manual** (`docs/data_acquisition.md` §B2) |
 | Subjects | 1,480 on TCIA (page) |
 | Overlap risks | Overlaps MSD Task01 (R-004) |
 | Citation | Baid U. et al. (2023) TCIA doi:10.7937/jc8x-9874; Baid et al. arXiv:2107.02314; Menze et al. IEEE TMI 2015 doi:10.1109/TMI.2014.2377694; Bakas et al. Sci Data 2017 doi:10.1038/sdata.2017.117 |
