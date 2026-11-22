@@ -1,0 +1,23 @@
+[lidc]
+dicom_root = "raw/lidc-idri/dicom"
+xml_zip = "raw/lidc-idri/annotations/LIDC-XML-only.zip"
+tcia_listing_glob = "raw/lidc-idri/metadata/series_ct_*.json"
+hash_index = "derived/hash_index/lidc"
+
+[msd]
+root = "raw/msd/Task01_BrainTumour"
+
+[metadata]
+out_dir = "derived/metadata"
+version = "v1"
+
+[nodules]
+cluster_distance_mm = 5.0
+
+[splits]
+version = "v1"
+seed = 20261122
+fractions = { train = 0.70, val = 0.15, test = 0.15 }
+out_dir = "configs/splits"
+force_test_file = "configs/splits/force_test_lidc.txt"
+msd_near_duplicate_r = 0.995

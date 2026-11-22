@@ -1,5 +1,6 @@
 """Resolve repository configuration and external artifact locations."""
 
+import math
 import os
 import tomllib
 from pathlib import Path
@@ -71,3 +72,79 @@ def data_dir(kind: DataKind, root: Path | None = None) -> Path:
     if relative.is_absolute() or relative.drive or ".." in relative.parts:
         raise ConfigError(f"storage.subdirs.{kind} must stay within data_root")
     return data_root(root) / relative
+
+
+def data_config(root: Path | None = None) -> dict[str, Any]:
+    """Load validated metadata settings, resolving paths without creating directories.
+
+    ``root`` selects a repository root, including its storage configuration.
+    """
+    base = (root if root is not None else repo_root()).resolve()
+    cfg = load_toml(base / "configs" / "data.toml")
+    required = {
+        "lidc": ("dicom_root", "xml_zip", "tcia_listing_glob", "hash_index"),
+        "msd": ("root",),
+        "metadata": ("out_dir", "version"),
+        "nodules": ("cluster_distance_mm",),
+        "splits": (
+            "version",
+            "seed",
+            "fractions",
+            "out_dir",
+            "force_test_file",
+            "msd_near_duplicate_r",
+        ),
+    }
+    for section, keys in required.items():
+        if not isinstance(cfg.get(section), dict):
+            raise ConfigError(f"Missing [{section}] table")
+        for key in keys:
+            if key not in cfg[section]:
+                raise ConfigError(f"Missing {section}.{key}")
+    fractions = cfg["splits"]["fractions"]
+    if (
+        not isinstance(fractions, dict)
+        or set(fractions) != {"train", "val", "test"}
+        or any(
+            not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0
+            for v in fractions.values()
+        )
+        or not math.isclose(sum(fractions.values()), 1.0, rel_tol=0, abs_tol=1e-9)
+    ):
+        raise ConfigError("splits.fractions must contain train/val/test and sum to 1")
+    for section in ("metadata", "splits"):
+        if not isinstance(cfg[section]["version"], str) or not cfg[section]["version"]:
+            raise ConfigError(f"{section}.version must be a nonempty string")
+        if Path(cfg[section]["version"]).name != cfg[section]["version"]:
+            raise ConfigError(f"{section}.version must be a filename component")
+    if not isinstance(cfg["splits"]["seed"], int) or cfg["splits"]["seed"] < 0:
+        raise ConfigError("splits.seed must be a nonnegative integer")
+    for section, key, lower, upper in (
+        ("nodules", "cluster_distance_mm", 0, math.inf),
+        ("splits", "msd_near_duplicate_r", -1, 1),
+    ):
+        value = cfg[section][key]
+        if (
+            not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or not lower <= value <= upper
+        ):
+            raise ConfigError(f"Invalid {section}.{key}")
+    artifact_root = data_root(base).resolve()
+    for section, keys in {
+        "lidc": required["lidc"],
+        "msd": ("root",),
+        "metadata": ("out_dir",),
+        "splits": ("out_dir", "force_test_file"),
+    }.items():
+        anchor = base if section == "splits" else artifact_root
+        for key in keys:
+            value = cfg[section][key]
+            if not isinstance(value, str) or not value.strip():
+                raise ConfigError(f"{section}.{key} must be a nonempty relative path")
+            relative = Path(value)
+            if relative.is_absolute() or relative.drive or ".." in relative.parts:
+                raise ConfigError(f"{section}.{key} must stay within its root")
+            cfg[section][key] = anchor / relative
+    cfg["data_root"] = artifact_root
+    return cfg

@@ -84,3 +84,10 @@ Format: ID, date, status, decision, alternatives, rationale, trade-offs, consequ
 - **Date:** 2026-11-22 · **Status:** Accepted
 - **Context:** The second delegated run could not write to the workspace (its sandbox denied writes), and no changes landed. The sandbox configuration was left unchanged; it is the project lead's setting.
 - **Decision:** Phase 1b was implemented and reviewed directly against the same written specification.
+
+## D-016: Split policy (v1)
+- **Date:** 2026-11-22 · **Status:** Accepted
+- **Decision:** 70/15/15 by group, seed 20261122, largest-remainder counts within strata.
+  - **LIDC:** group = patient; stratum = has a nodule with >=2 readers. The 97 CT-GAN source patients are forced into test and **count toward each stratum's test quota**, so overall proportions stay 70/15/15 (rather than inflating test to ~23%).
+  - **MSD:** group = near-duplicate component (FLAIR r >= 0.995); stratum = whole-tumour-volume tertile.
+- **Result:** LIDC train/val/test = 706/151/153 patients. MSD 241/51/51 subject groups (336/79/69 cases). An independent audit found 0 leakage.

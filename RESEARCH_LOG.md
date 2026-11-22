@@ -64,3 +64,23 @@
   - `.nii.gz` and its decompressed `.nii` give identical hashes.
   - Sign and verify ≈0.16 s each (single run); manifest 1,209 B.
   - The label file (uint8) also round-trips.
+- **CT-GAN → LIDC mapping (R-003):** CT-GAN rewrote UIDs, z-positions, thickness and the stored-value encoding (intercept 0, HU stored directly).
+  - **Exact matching:** geometry prefilter (slice count + pixel spacing) plus exact per-slice HU SHA-256 maps 98/100 scans to 96 LIDC patients. The median fraction of identical slices is 0.73 (min 0.04: even a single identical 512×512 HU slice is a unique fingerprint).
+  - **Scan 1402:** had no exact slice; maps to LIDC-IDRI-0011 by HU correlation, r = 1.0000 versus ≤0.894 for the other candidates (max diff 866 HU, a localized edit).
+  - **Scan 1003:** 480 slices, a geometry absent from LIDC; source unresolved.
+  - **Outputs:** `derived/hash_index/ctgan_to_lidc_final.csv`; `force_test_lidc.txt` (97 patients). The analysis scripts are to be moved into `python/scripts/` once the Phase 2a code lands.
+
+## 2026-11-22 (cont.): Phase 2a — metadata, nodules, splits
+
+- **Implementation:** delegated (write access confirmed) and reviewed; 48 Python tests pass.
+- **Review fix:** forced (CT-GAN source) patients were added on top of the test fraction, which would make test ~23% and train ~63%. They now fill the per-stratum test quota. Regression tests were added (D-016).
+- **Hash index format:** regenerated in the current `ContentDigest` format, since the metadata builder correctly rejected the old index (no `kind`). 1,018/1,018 structure hashes are identical to the previous index.
+- **Metadata build (real data, 3 workers; 8 workers exhausted available commit memory):** 576 s.
+  - **LIDC:** 1,018 series / 1,010 patients, 0 missing hashes, 2 series with z-gaps. Slice thickness 0.6-5.0 mm (median 2.0). Manufacturers: GE 670 / Siemens 205 / Philips 74 / Toshiba 69.
+  - **LIDC annotations:** 20,383 (7,050 >=3 mm, 13,333 <3 mm), 21,804 non-nodules, 283 radiograph XMLs skipped, 0 unmatched patients.
+  - **LIDC nodules:** 2,700 clusters (readers 1/2/3/4 = 810/504/488/898); 796 patients have a >=2-reader nodule.
+  - **MSD:** 484 cases, all with tumour.
+- **MSD duplicates:** 162 near-duplicate pairs (116 at r = 1.0000). Spot-checked (BRATS_001/275, 002/293): the same FLAIR linearly rescaled with identical labels (Dice 1.0). MSD Task01 = **343 independent subjects**, not 484.
+- **Splits v1:** LIDC 706/151/153 patients; MSD 241/51/51 groups. The independent audit found 0 duplicate pairs split, 97/97 forced patients in test, and 0 CT-GAN sources outside test.
+- **Correction:** the MedForge Hub release does include `real/` and 10 editors (the earlier claim came from a truncated listing). The remaining brain-MRI editors and real images are downloading.
+- **BraTS 2023:** GLI-Validation (no labels) and MEN-Training (1,000 meningioma) archives are verified (CRC OK). The GLI-Training download by the project lead is in progress.

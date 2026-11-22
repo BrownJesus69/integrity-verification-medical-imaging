@@ -3,7 +3,7 @@
 _Last updated: 2026-11-22_
 
 ## Current phase
-**Phase 0 complete. Phase 1 (Rust integrity layer for DICOM) complete:** canonical hashing, signed manifests, trust store, all 8 provenance states, and CLI, validated on real LIDC data. Phase 1b (NIfTI) complete and validated on MSD. **Next: Phase 2** (metadata tables, patient-level splits, CT-GAN↔LIDC mapping, controlled tampering, trust-state simulation).
+**Phase 0 complete. Phase 1 (Rust integrity layer for DICOM) complete:** canonical hashing, signed manifests, trust store, all 8 provenance states, and CLI, validated on real LIDC data. Phase 1b (NIfTI) complete. **Phase 2a complete**: metadata tables, LIDC nodules, CT-GAN to LIDC mapping, splits v1 (leakage-audited). **Next: Phase 2b**: controlled tampering families with exact masks and recipes, then trust-state simulation.
 
 ## Completed
 - Git repository, directory structure, `.gitignore`, storage config (`configs/storage.toml`, data root `E:/MedicalTamperData`)
@@ -24,7 +24,7 @@ _Last updated: 2026-11-22_
 
 ## Next actions
 1. When downloads finish: verify the LIDC ledger (1,018 complete, 0 failed); full transfer-syntax and geometry inventory; MedForge file counts
-2. Phase 2 kickoff: metadata extraction (LIDC series + XML nodules, MSD cases), patient-level splits, CT-GAN↔LIDC HU/geometry matching
+2. Phase 2b: tampering library (copy-move, noise, intensity, lesion insertion, inpainting-based removal [held out], slice ops, metadata edits) writing tampered DICOM/NIfTI + exact masks + JSON recipes; determinism tests
 3. Phase 2: metadata tables, patient-level split (seed 20261122), pilot cohort of 30 CT + 30 MRI
 
 ## Dataset status

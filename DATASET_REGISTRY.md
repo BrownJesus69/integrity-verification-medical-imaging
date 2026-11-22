@@ -50,8 +50,8 @@ The primary unit is the patient or source subject. "Verified" means checked from
 | Local path | `E:/MedicalTamperData/raw/medforge90k/` |
 | Size | ~6.27 GB, ~100k files |
 | Content | 2D JPEG; brain MRI, chest X-ray, fundus; real images plus edits/removals from multiple editors; bbox masks in `deepfake/<editor>/gt/`; `dataset_mapping.json` index |
-| **Hub contents vs card (verified from the file listing at this revision)** | The card describes `real/`, 10 editors, `sft_train_dataset.json`, `test_dataset.json`, `stats.txt`. The repo actually contains **no `real/` folder**, **4 editors** (`flux.1-dev`, `gemini`, `gpt` complete; `qwen` partial: brain-MRI and chest only), no SFT/test JSON and no `stats.txt`. Authentic counterparts must be resolved from `dataset_mapping.json` source paths. Brain-MRI file names (`Te-no_0013`, `Tr-gl_0159`) suggest a public Kaggle brain-tumour MRI collection; **unverified**, to be confirmed from the paper/mapping |
-| Downloaded subset | Brain-MRI only: `README.md`, `dataset_mapping.json`, `deepfake/*/brain-mri-*/**`, `deepfake/*/gt/*/brain-mri-*/**`. The first full-repo attempt was stopped after ~4.5k files (Windows small-file throughput ≈ 2 files/s). Already-downloaded chest/fundus files are left in place and are unused |
+| **Hub contents (corrected 2026-11-22)** | An earlier listing via `dataset_info` was truncated and wrongly suggested no `real/` folder and only 4 editors. A full `list_repo_files` at the pinned commit shows 412,557 files: `real/` (95,999, incl. 9,998 brain-MRI images: glioma, meningioma, metastases, pituitary-adenoma, normal), **10 editors** (flux.1-dev, gemini, gpt, qwen, seeddream, stable-diffusion-3.5-large, stable-diffusion-3.5-medium, stable-diffusion-xl-1.0-inpainting-0.1, stable-diffusion-inpainting, step1x-edit; ~2,000 brain-MRI forgeries each), plus `sft_train_dataset.json`, `test_dataset.json`, `stats.txt`. `real/brain-mri/resize_to_1024.py` is excluded from download (no third-party code is fetched or run) |
+| Downloaded subset | Brain-MRI only (all 10 editors + `real/brain-mri`; completion pending): `README.md`, `dataset_mapping.json`, `deepfake/*/brain-mri-*/**`, `deepfake/*/gt/*/brain-mri-*/**`. The first full-repo attempt was stopped after ~4.5k files (Windows small-file throughput ≈ 2 files/s). Already-downloaded chest/fundus files are left in place and are unused |
 | Use | External evaluation of the MRI branch on brain-MRI slices only (2D, lossy domain). Never used for training |
 | Overlap risks | Brain-MRI originals come from public sources (see paper). Domain mismatch with volumetric NIfTI (R-005) |
 | Citation | Chen et al., MedForge: Interpretable Medical Deepfake Detection via Forgery-aware Reasoning, arXiv:2603.18577 (2026); exact BibTeX from the dataset card |
@@ -85,3 +85,10 @@ The primary unit is the patient or source subject. "Verified" means checked from
 - **LUNA16:** subset of LIDC-IDRI; redundant (D-005).
 - **LuNoTim-CT:** public access not verified.
 - **SMARTMed:** related work only; data availability not verified.
+
+## BraTS 2023 — additional archives present (downloaded 2026-11-22 by the project lead)
+| Archive | Content | Size | SHA-256 | Integrity | Planned use |
+|---|---|---|---|---|---|
+| `ASNR-MICCAI-BraTS2023-GLI-Challenge-ValidationData.zip` | 219 glioma cases, 4 sequences, **no labels** (1,096 members) | 2,363,186,157 B (2.39 GB unpacked) | `a280cfb88d5f075d39036e0640040e000dab895b49d54d00acd7fc62c87dac52` | all CRCs OK; no unsafe paths | unlabelled clean controls only |
+| `ASNR-MICCAI-BraTS2023-MEN-Challenge-TrainingData.zip` | 1,000 meningioma cases, 4 sequences + segmentation (6,001 members) | 20,178,168,566 B (20.7 GB unpacked) | `1bacab417db1f37c67116340770dc48fa5f7a0bd03ef7d6b9ee6e1bbcd07063c` | all CRCs OK; no unsafe paths | second MRI source with an unseen tumour type (generalization test), CC BY-NC 4.0 |
+| `ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData.zip` (syn51514132) | 1,251 glioma cases with labels | 12.27 GB | — | **pending download** (project lead) | primary BraTS expansion |
