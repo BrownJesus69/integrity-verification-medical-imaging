@@ -29,7 +29,7 @@ python python/scripts/acquire/download_lidc_idri.py --all --workers 4
 
 ## Background jobs at session end
 - LIDC full download: `E:\MedicalTamperData\logs\lidc_full_download.log` (last line shows progress; `exit=` is appended at the end)
-- MedForge brain subset: `E:\MedicalTamperData\logs\medforge_brain_download.log`
+- MedForge brain subset: complete and verified (logs `medforge_brain_download*.log`, `medforge_gt_download3.log`). `E:\mf` is a leftover temporary download folder holding only duplicates and an HF cache; it can be deleted by hand
 
 ## Exact next steps
 1. Confirm the LIDC download finished: `exit=0` in the log, and 1,018 `.complete` markers. Re-run the script if anything failed.

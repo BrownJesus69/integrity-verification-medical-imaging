@@ -84,3 +84,10 @@
 - **Splits v1:** LIDC 706/151/153 patients; MSD 241/51/51 groups. The independent audit found 0 duplicate pairs split, 97/97 forced patients in test, and 0 CT-GAN sources outside test.
 - **Correction:** the MedForge Hub release does include `real/` and 10 editors (the earlier claim came from a truncated listing). The remaining brain-MRI editors and real images are downloading.
 - **BraTS 2023:** GLI-Validation (no labels) and MEN-Training (1,000 meningioma) archives are verified (CRC OK). The GLI-Training download by the project lead is in progress.
+
+## 2026-11-22 (cont.): MedForge-90K brain-MRI subset complete
+
+- **Windows path limit:** the redownload failed on HF cache `.incomplete` paths longer than 260 characters. The remaining files were fetched into a short temporary root (`E:\mf`) and then moved into `raw/medforge90k`. Long-path support was not enabled (system setting).
+- **Verification against the pinned commit's full `list_repo_files`:** the first check found 27,285 files missing (SD-3.5-large gt from the interrupted first run, and `real/gt`, which the earlier pattern did not cover). These were fetched, and a re-check shows **130,449/130,449 brain-MRI files present, 0 missing**. 713 overlapping files were byte-identical to those already present.
+- **Counts:** 20,088 forgeries across 10 editors (1,967-2,032 each), each with bbox_mask/cot/explanation/triplet gt; 9,998 real images. `real/gt/explanation` has 10,000 files against 9,998 images (not investigated; text only, unused for scoring). 0 `.py` files fetched.
+- **Supersedes** the earlier "expected 8,104 brain-MRI forgery images" figure, which came from the truncated listing.

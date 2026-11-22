@@ -14,7 +14,7 @@ _Last updated: 2026-11-22_
 - Data: MSD Task01 downloaded and verified. LIDC annotation files downloaded with checksums
 
 ## Active (background)
-- MedForge-90K brain-MRI subset download: log `E:/MedicalTamperData/logs/medforge_brain_download.log`
+- None (BraTS 2023 GLI-Training is being downloaded by the project lead in the browser)
 
 ## Blocked / awaiting the project lead
 - CT-GAN (Kaggle account) and BraTS 2021 (Synapse/Aspera): manual download, see `docs/data_acquisition.md`
@@ -23,7 +23,7 @@ _Last updated: 2026-11-22_
 - Target venue (security / medical imaging / applied AI): undecided
 
 ## Next actions
-1. When downloads finish: verify the LIDC ledger (1,018 complete, 0 failed); full transfer-syntax and geometry inventory; MedForge file counts
+1. When downloads finish: verify the LIDC ledger (1,018 complete, 0 failed); full transfer-syntax and geometry inventory
 2. Phase 2b: tampering library (copy-move, noise, intensity, lesion insertion, inpainting-based removal [held out], slice ops, metadata edits) writing tampered DICOM/NIfTI + exact masks + JSON recipes; determinism tests
 3. Phase 2: metadata tables, patient-level split (seed 20261122), pilot cohort of 30 CT + 30 MRI
 
@@ -33,7 +33,7 @@ _Last updated: 2026-11-22_
 | LIDC-IDRI CT | complete: 1,018/1,018 series verified, 0 failures |
 | LIDC annotations | complete, checksummed |
 | MSD Task01 | complete, verified, CC-BY-SA 4.0 |
-| MedForge-90K | brain-MRI subset downloading; Hub release incomplete versus card |
+| MedForge-90K | brain-MRI subset complete: 130,449/130,449 Hub files (20,088 forgeries / 10 editors, 9,998 real) |
 | CT-GAN | awaiting manual download |
 | BraTS 2021 | optional, awaiting manual download |
 
