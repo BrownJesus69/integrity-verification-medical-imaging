@@ -1,0 +1,14 @@
+# Storage layout for large artifacts. Nothing under data_root is ever committed.
+# Override per machine by copying this file to configs/storage.local.toml (git-ignored)
+# or by setting the MEDTAMPER_DATA_ROOT environment variable.
+
+[storage]
+data_root = "E:/MedicalTamperData"
+
+[storage.subdirs]
+raw = "raw"
+derived = "derived"
+experiments = "experiments"
+checkpoints = "checkpoints"
+logs = "logs"
+cache = "cache"

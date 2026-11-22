@@ -1,0 +1,91 @@
+# ---- Medical data: never commit (lives under E:/MedicalTamperData) ----
+*.dcm
+*.DCM
+*.nii
+*.nii.gz
+*.nrrd
+*.mha
+*.mhd
+*.raw
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.npy
+*.npz
+*.h5
+*.hdf5
+*.zarr/
+*.parquet
+/data/
+/datasets/
+
+# ---- Model weights / checkpoints ----
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.engine
+models/**
+!models/README.md
+checkpoints/
+
+# ---- Secrets and keys ----
+.env
+.env.*
+*.pem
+*.key
+*.secret
+**/keys/private/**
+configs/*.local.toml
+.huggingface/
+kaggle.json
+
+# ---- Experiment outputs (large/generated) ----
+runs/
+wandb/
+mlruns/
+lightning_logs/
+results/**/raw/
+*.log
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+.coverage
+htmlcov/
+build/
+dist/
+
+# ---- Rust ----
+rust/target/
+target/
+
+# ---- LaTeX build ----
+paper/**/*.aux
+paper/**/*.bbl
+paper/**/*.blg
+paper/**/*.log
+paper/**/*.out
+paper/**/*.synctex.gz
+paper/**/*.fls
+paper/**/*.fdb_latexmk
+paper/**/*.pdf
+
+# ---- OS / editors ----
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+.pytest-tmp/
+.uv-cache/
+.sandbox-leftover-*/

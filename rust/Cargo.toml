@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["manifest", "dicom-integrity", "trust-policy", "inference", "verifier", "tests"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+version = "0.1.0"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+thiserror = "2.0.18"
+anyhow = "1.0.104"
+clap = { version = "4.6.9", features = ["derive"] }
+hex = "0.4.3"
+assert_cmd = "2.2.2"
+manifest = { path = "manifest" }
+trust-policy = { path = "trust-policy" }
