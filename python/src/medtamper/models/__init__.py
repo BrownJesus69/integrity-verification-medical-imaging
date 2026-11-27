@@ -1,3 +1,5 @@
-"""Localization model definitions will live here, exposing statistical predictions separately from
-cryptographic verification and tracking calibration status.
-"""
+"""Statistical localization models, separate from cryptographic verification."""
+
+from medtamper.models.localizer import Localizer, parameter_count
+
+__all__ = ["Localizer", "parameter_count"]

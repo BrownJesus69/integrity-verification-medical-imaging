@@ -1,0 +1,58 @@
+version = "v1"
+split = "test"
+output_dir = "results/phase4"
+seed = 20261125
+resamples = 2000
+confidence = 0.95
+fp_per_scan = [0.5, 1.0, 2.0]
+coverages = [0.8, 0.9]
+ece_bins = 15
+removal_strata_voxels = [0, 20000, 40000, 60001]
+
+[[comparisons]]
+experiment = "E3"
+a = "ct_2d"
+b = "ct_3"
+modality = "ct"
+
+[[comparisons]]
+experiment = "E3"
+a = "ct_2d"
+b = "ct_5"
+modality = "ct"
+
+[[comparisons]]
+experiment = "E3"
+a = "mri_2d"
+b = "mri_3"
+modality = "mri"
+
+[[comparisons]]
+experiment = "E3"
+a = "mri_2d"
+b = "mri_5"
+modality = "mri"
+
+[[comparisons]]
+experiment = "E4"
+a = "naive_2d"
+b = "ct_2d"
+modality = "ct"
+
+[[comparisons]]
+experiment = "E4"
+a = "naive_2d"
+b = "mri_2d"
+modality = "mri"
+
+[[comparisons]]
+experiment = "E4"
+a = "naive_5"
+b = "ct_5"
+modality = "ct"
+
+[[comparisons]]
+experiment = "E4"
+a = "naive_5"
+b = "mri_5"
+modality = "mri"

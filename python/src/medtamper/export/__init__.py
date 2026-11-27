@@ -1,3 +1,1 @@
-"""Model export workflows will live here, recording model interfaces, calibration metadata, and
-runtime requirements for downstream inference backends.
-"""
+"""Model export with verified numerical parity and portable runtime fixtures."""

@@ -1,0 +1,15 @@
+seed = 20261124
+
+[hash]
+sizes_bytes = [524288, 67108864]
+warmup = 3
+repeats = 30
+
+[series]
+warmup = 1
+repeats = 10
+
+[inference]
+warmup = 10
+repeats = 100
+threads = 1

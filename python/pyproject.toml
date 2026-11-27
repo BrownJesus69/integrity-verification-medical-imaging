@@ -3,14 +3,20 @@ name = "medtamper"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "monai==1.6.2",
     "nibabel",
     "numpy",
+    "onnx==1.23.2",
+    "onnxruntime==1.32.0",
+    "onnxscript==0.7.2",
     "pandas",
+    "psutil==7.2.2",
     "pyarrow>=26.0.1",
     "pydicom",
     "scikit-image>=0.26.0",
-    "scipy>=1.18.1",
+    "scipy==1.18.1",
     "simpleitk",
+    "torch==2.14.1",
     "tqdm>=4.70.1",
 ]
 
@@ -30,6 +36,16 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# CUDA build pinned to the host driver (560.94 supports CUDA <= 12.6), see D-010 and D-020.
+# The index is explicit, so only packages mapped below are resolved from it.
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
 
 [dependency-groups]
 dev = [

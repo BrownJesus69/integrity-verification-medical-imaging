@@ -1,0 +1,7 @@
+# Frozen 2026-11-23 on train/val only (D-023 amendment); values unchanged from the provisional study config.
+version = 1
+iop_tol = 0.0001
+duplicate_tol_mm = 0.01
+gap_ratio = 1.5
+spacing_tol_mm = 0.1
+thickness_tol_mm = 0.5

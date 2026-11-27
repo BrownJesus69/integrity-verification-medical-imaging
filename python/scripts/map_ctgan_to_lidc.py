@@ -28,6 +28,7 @@ import numpy as np
 import pydicom
 
 from medtamper.config import data_dir
+from medtamper.external.ctgan import stored_hu
 
 log = logging.getLogger("map_ctgan_to_lidc")
 
@@ -37,9 +38,7 @@ def _files(d: str) -> list[str]:
 
 
 def _hu(ds: pydicom.Dataset) -> np.ndarray:
-    slope = float(ds.get("RescaleSlope", 1))
-    intercept = float(ds.get("RescaleIntercept", 0))
-    return ds.pixel_array.astype(np.float64) * slope + intercept
+    return stored_hu(ds)
 
 
 def _key(d: str) -> tuple[str, tuple[int, tuple[float, ...]], str]:

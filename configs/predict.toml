@@ -1,0 +1,8 @@
+version = "v1"
+output_dir = "experiments/predictions"
+batch_size = 8
+pixel_threshold = 0.5
+region_thresholds = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+region_min_voxels = 10
+region_families = ["clean", "copy_move", "lesion_insertion", "inpaint", "lesion_removal"]
+hd95_families = ["copy_move", "lesion_insertion", "inpaint", "lesion_removal"]

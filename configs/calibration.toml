@@ -1,0 +1,13 @@
+version = "v2"
+methods = ["none", "temperature", "platt", "isotonic"]
+# Platt (affine logit) corrects the prior shift from balanced training sampling (D-022).
+primary = "platt"
+temperature_bounds = [0.05, 20.0]
+platt_slope_bounds = [0.05, 20.0]
+platt_intercept_bounds = [-20.0, 20.0]
+aggregator = "topk_mean"
+k = 3
+report_k = [1, 3]
+fpr_max = 0.05
+fnr_max = 0.05
+ece_bins = 15

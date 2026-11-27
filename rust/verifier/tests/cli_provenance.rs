@@ -301,7 +301,8 @@ fn audit_exactly_one_line_per_verify_and_no_paths() {
     assert_eq!(text.lines().count(), 2);
     for (i, line) in text.lines().enumerate() {
         let v: Value = serde_json::from_str(line).unwrap();
-        assert_eq!(v.as_object().unwrap().len(), 11); // includes case_id (null for DICOM)
+        assert_eq!(v.as_object().unwrap().len(), 12); // includes case_id and forensic
+        assert_eq!(v["forensic"], "NotRun");
         assert_eq!(v["manifest_id"].is_null(), i == 0);
         assert!(!line.contains(p(f.root.path())));
         assert!(v.get("pixel_data").is_none());

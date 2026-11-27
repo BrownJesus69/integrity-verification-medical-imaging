@@ -1,0 +1,77 @@
+version = "v2"
+seed = 2026112202
+cohort_seed = 2026112203
+out_dir = "derived/tampered"
+held_out_families = ["inpaint", "lesion_removal"]
+
+[pilot]
+counts = { train = 20, val = 5, test = 5 }
+csv = "configs/splits/pilot_v2.csv"
+max_slices = 400
+
+[write]
+gzip_level = 6
+
+[clean]
+
+[copy_move]
+side_mm = [10, 30]
+depth_slices = [1, 5]
+max_attempts = 200
+
+[noise]
+radius_mm = [8, 25]
+depth_slices = [1, 4]
+sigma_factor = [0.3, 1.0]
+feather_vox_choices = [0, 2, 4]
+max_attempts = 200
+
+[intensity]
+radius_mm = [8, 25]
+depth_slices = [1, 4]
+ct_shift = [30, 150]
+mri_shift = [0.1, 0.4]
+contrast_low = [0.7, 0.9]
+contrast_high = [1.1, 1.3]
+feather_vox_choices = [0, 2, 4]
+max_attempts = 200
+
+[lesion_insertion]
+ct_radius_mm = [3, 10]
+mri_radius_mm = [4, 12]
+target_hu = [-100, 100]
+texture_std_hu = [10, 40]
+min_dist_from_nodule_mm = 10
+min_tumour_distance_vox = 5
+min_lung_voxels = 1000
+feather_vox_choices = [0, 2, 4]
+max_attempts = 200
+
+[inpaint]
+ct_radius_mm = [5, 15]
+mri_radius_mm = [5, 20]
+depth_slices = [1, 5]
+feather_vox_choices = [0, 2, 4]
+max_attempts = 200
+
+[lesion_removal]
+dilate_px = 2
+dilate_vox = 2
+max_region_voxels = 60000
+
+[slice_delete]
+k = [1, 3]
+margin = 5
+
+[slice_duplicate]
+
+[slice_reorder]
+distance = [1, 3]
+
+[slice_substitute]
+distance = [2, 5]
+
+[metadata]
+spacing_low = [0.8, 0.95]
+spacing_high = [1.05, 1.25]
+translation_mm = [5, 50]

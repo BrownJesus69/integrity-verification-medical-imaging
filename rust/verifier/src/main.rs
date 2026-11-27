@@ -1,6 +1,7 @@
 //! DICOM integrity verification, signing, and trust-policy commands.
 #![deny(missing_docs)]
 use clap::{Parser, Subcommand, ValueEnum};
+mod analyze;
 mod commands;
 use trust_policy::{decide, ForensicState, PolicyState, ProvenanceState};
 
@@ -25,10 +26,18 @@ enum Commands {
     },
     /// Print canonical series digests.
     Hash { series_dir: std::path::PathBuf },
+    /// Check heuristic series consistency, never cryptographic proof.
+    Check {
+        #[arg(long)]
+        consistency: std::path::PathBuf,
+        series_dir: std::path::PathBuf,
+    },
     /// Sign canonical series content.
     Sign(commands::SignArgs),
     /// Verify content, provenance and local trust policy.
     Verify(commands::VerifyArgs),
+    /// Analyze CT pixels for statistical suspicion, never proof.
+    Analyze(analyze::AnalyzeArgs),
     /// Create or extend a local trust store.
     TrustStore {
         #[command(subcommand)]
@@ -82,7 +91,7 @@ fn main() -> anyhow::Result<()> {
         forensic,
     } = command
     else {
-        unreachable!()
+        anyhow::bail!("decide dispatch error")
     };
     let p = match provenance {
         ProvenanceArg::Missing => ProvenanceState::Missing,

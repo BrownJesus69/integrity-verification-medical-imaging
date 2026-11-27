@@ -322,3 +322,304 @@ fn metadata_trimming_exclusions_absence_and_structure_bytes() {
         .windows(2)
         .all(|v| (v[0].0, v[0].1) < (v[1].0, v[1].1)));
 }
+
+#[test]
+fn retained_pixels_match_digest_and_position() {
+    for signed in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        series(dir.path(), EXPLICIT, signed);
+        let (digest, pixels) = digest_series_with_pixels(dir.path()).unwrap();
+        assert_eq!(digest, digest_series(dir.path()).unwrap());
+        assert_eq!((pixels.rows, pixels.cols), (8, 8));
+        for (i, (instance, slice)) in digest.instances.iter().zip(&pixels.slices).enumerate() {
+            assert_eq!(instance.position_index as usize, i);
+            assert_eq!(
+                slice.stored[0],
+                if signed {
+                    -32 + i as i32 * 10
+                } else {
+                    i as i32 * 64
+                }
+            );
+        }
+        for i in 0..4 {
+            text(
+                &dir.path().join(format!("{i}.dcm")),
+                tags::IMAGE_POSITION_PATIENT,
+                VR::DS,
+                &format!("0\\0\\{}", 4 - i),
+            );
+        }
+        let (reordered, retained) = digest_series_with_pixels(dir.path()).unwrap();
+        assert_eq!(reordered, digest_series(dir.path()).unwrap());
+        assert_eq!(reordered.instances[0].file_name, "3.dcm");
+        for (i, slice) in retained.slices.iter().enumerate() {
+            let original = 3 - i as i32;
+            assert_eq!(
+                slice.stored[0],
+                if signed {
+                    -32 + original * 10
+                } else {
+                    original * 64
+                }
+            );
+        }
+        let (content, retained) = digest_path_with_pixels(dir.path()).unwrap();
+        assert_eq!(content, ContentDigest::DicomSeries(reordered));
+        assert_eq!(retained.unwrap().slices.len(), 4);
+        text(
+            &dir.path().join("0.dcm"),
+            tags::NUMBER_OF_FRAMES,
+            VR::IS,
+            "2",
+        );
+        assert!(matches!(
+            digest_series_with_pixels(dir.path()),
+            Err(IntegrityError::MultiFrame(_))
+        ));
+    }
+}
+
+fn consistency_config() -> consistency::ConsistencyConfig {
+    consistency::ConsistencyConfig::from_toml(include_str!("../../../configs/consistency.toml"))
+        .unwrap()
+}
+fn report(dir: &Path) -> consistency::ConsistencyReport {
+    consistency::check(
+        &digest_series_with_pixels(dir).unwrap().1.geometry,
+        &consistency_config(),
+    )
+}
+fn finding_names(r: &consistency::ConsistencyReport) -> Vec<&str> {
+    r.findings.iter().map(|f| f.check.as_str()).collect()
+}
+#[test]
+fn retained_geometry_and_digest_equality() {
+    let dir = tempfile::tempdir().unwrap();
+    series(dir.path(), EXPLICIT, false);
+    for i in 0..4 {
+        text(
+            &dir.path().join(format!("{i}.dcm")),
+            tags::SLICE_THICKNESS,
+            VR::DS,
+            "1.25",
+        );
+        text(
+            &dir.path().join(format!("{i}.dcm")),
+            tags::FRAME_OF_REFERENCE_UID,
+            VR::UI,
+            "2.25.999",
+        );
+    }
+    let before = digest_series(dir.path()).unwrap();
+    let (d, p) = digest_series_with_pixels(dir.path()).unwrap();
+    assert_eq!(d, before);
+    for (instance, g) in d.instances.iter().zip(&p.geometry.instances) {
+        let o = open_file(dir.path().join(&instance.file_name)).unwrap();
+        assert_eq!(
+            g.ipp.unwrap().to_vec(),
+            o.element(tags::IMAGE_POSITION_PATIENT)
+                .unwrap()
+                .to_multi_float64()
+                .unwrap()
+        );
+        assert_eq!(
+            g.iop.unwrap().to_vec(),
+            o.element(tags::IMAGE_ORIENTATION_PATIENT)
+                .unwrap()
+                .to_multi_float64()
+                .unwrap()
+        );
+        assert_eq!(
+            g.instance_number,
+            Some(o.element(tags::INSTANCE_NUMBER).unwrap().to_int().unwrap())
+        );
+        assert_eq!(g.slice_thickness, Some(1.25));
+        assert_eq!(g.pixel_spacing, Some([1.0, 1.0]));
+        assert_eq!(g.frame_of_reference_uid.as_deref(), Some("2.25.999"));
+        assert_eq!(g.patient_id.as_deref(), Some("synthetic"));
+        assert_eq!((g.rows, g.columns), (Some(8), Some(8)));
+    }
+    assert!(report(dir.path()).findings.is_empty());
+}
+#[test]
+fn consistency_each_attribute_and_soft_spacing() {
+    for (tag, vr, value, name, severity) in [
+        (
+            tags::IMAGE_ORIENTATION_PATIENT,
+            VR::DS,
+            "-1\\0\\0\\0\\1\\0",
+            "orientation_inconsistent",
+            consistency::Severity::Hard,
+        ),
+        (
+            tags::PATIENT_ID,
+            VR::LO,
+            "other",
+            "patient_id_mismatch",
+            consistency::Severity::Hard,
+        ),
+        (
+            tags::FRAME_OF_REFERENCE_UID,
+            VR::UI,
+            "2.25.99",
+            "frame_of_reference_mismatch",
+            consistency::Severity::Hard,
+        ),
+        (
+            tags::PIXEL_SPACING,
+            VR::DS,
+            "1\\2",
+            "pixel_spacing_mismatch",
+            consistency::Severity::Hard,
+        ),
+        (
+            tags::SLICE_THICKNESS,
+            VR::DS,
+            "4",
+            "thickness_spacing_mismatch",
+            consistency::Severity::Soft,
+        ),
+        (
+            tags::IMAGE_POSITION_PATIENT,
+            VR::DS,
+            "0\\0\\1.4",
+            "nonuniform_spacing",
+            consistency::Severity::Soft,
+        ),
+        (
+            tags::INSTANCE_NUMBER,
+            VR::IS,
+            "4",
+            "instance_number_order",
+            consistency::Severity::Hard,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        series(dir.path(), EXPLICIT, false);
+        text(&dir.path().join("1.dcm"), tag, vr, value);
+        let r = report(dir.path());
+        assert_eq!(
+            finding_names(&r),
+            if name == "nonuniform_spacing" {
+                vec![name, name]
+            } else {
+                vec![name]
+            },
+            "{r:?}"
+        );
+        assert!(r.findings.iter().all(|f| f.severity == severity));
+        assert!(r.findings.iter().all(|f| f.positions.contains(&1)));
+        assert_eq!(r.hard, severity == consistency::Severity::Hard);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    series(dir.path(), EXPLICIT, false);
+    edit(&dir.path().join("1.dcm"), |o| {
+        o.put(DataElement::new(
+            tags::ROWS,
+            VR::US,
+            PrimitiveValue::from(4_u16),
+        ));
+        o.put(DataElement::new(
+            tags::COLUMNS,
+            VR::US,
+            PrimitiveValue::from(16_u16),
+        ));
+    });
+    assert_eq!(
+        finding_names(&report(dir.path())),
+        vec!["dimension_mismatch"]
+    );
+}
+#[test]
+fn consistency_deletion_duplication_and_geometry_absence() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..7 {
+        slice(&dir.path().join(format!("{i}.dcm")), i, EXPLICIT, false);
+    }
+    fs::remove_file(dir.path().join("3.dcm")).unwrap();
+    let r = report(dir.path());
+    assert_eq!(finding_names(&r), vec!["slice_gap"]);
+    assert_eq!(r.findings[0].positions, vec![2, 3]);
+    slice(&dir.path().join("3.dcm"), 3, EXPLICIT, false);
+    fs::copy(dir.path().join("3.dcm"), dir.path().join("duplicate.dcm")).unwrap();
+    text(
+        &dir.path().join("duplicate.dcm"),
+        tags::SOP_INSTANCE_UID,
+        VR::UI,
+        "2.25.888",
+    );
+    text(
+        &dir.path().join("duplicate.dcm"),
+        tags::INSTANCE_NUMBER,
+        VR::IS,
+        "5",
+    );
+    let r = report(dir.path());
+    assert_eq!(
+        finding_names(&r),
+        vec![
+            "duplicate_position",
+            "instance_number_order",
+            "nonuniform_spacing"
+        ]
+    );
+    assert_eq!(r.findings[0].positions, vec![3, 4]);
+    let dir = tempfile::tempdir().unwrap();
+    series(dir.path(), EXPLICIT, false);
+    edit(&dir.path().join("1.dcm"), |o| {
+        o.remove_element(tags::IMAGE_POSITION_PATIENT);
+    });
+    assert_eq!(finding_names(&report(dir.path())), vec!["partial_geometry"]);
+    for i in 0..4 {
+        edit(&dir.path().join(format!("{i}.dcm")), |o| {
+            o.remove_element(tags::IMAGE_POSITION_PATIENT);
+            o.remove_element(tags::IMAGE_ORIENTATION_PATIENT);
+        });
+    }
+    assert_eq!(finding_names(&report(dir.path())), vec!["no_geometry"]);
+    for i in 1..4 {
+        fs::remove_file(dir.path().join(format!("{i}.dcm"))).unwrap();
+    }
+    assert!(report(dir.path()).findings.is_empty());
+}
+#[test]
+fn consistency_config_and_geometry_are_strict() {
+    let text = include_str!("../../../configs/consistency.toml");
+    for invalid in [
+        text.replace("version = 1", "version = 2"),
+        text.replace("gap_ratio = 1.5", "gap_ratio = 1.0"),
+        text.replace("iop_tol = 0.0001", "iop_tol = nan"),
+        text.replace("spacing_tol_mm = 0.1", "spacing_tol_mm = -1.0"),
+        format!("{text}\nunknown = 1"),
+    ] {
+        assert!(consistency::ConsistencyConfig::from_toml(&invalid).is_err());
+    }
+    for (tag, value) in [
+        (tags::PIXEL_SPACING, "bad"),
+        (tags::SLICE_THICKNESS, "nan"),
+        (tags::IMAGE_POSITION_PATIENT, "1\\2"),
+        (tags::IMAGE_ORIENTATION_PATIENT, "inf\\0\\0\\0\\1\\0"),
+        (tags::INSTANCE_NUMBER, "bad"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        series(dir.path(), EXPLICIT, false);
+        text_value(&dir.path().join("0.dcm"), tag, value);
+        assert!(matches!(
+            digest_series_with_pixels(dir.path()),
+            Err(IntegrityError::InvalidInput { .. })
+        ));
+    }
+}
+fn text_value(path: &Path, tag: Tag, value: &str) {
+    text(
+        path,
+        tag,
+        if tag == tags::INSTANCE_NUMBER {
+            VR::IS
+        } else {
+            VR::DS
+        },
+        value,
+    );
+}

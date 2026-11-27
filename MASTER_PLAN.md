@@ -1,7 +1,7 @@
 # Master plan
 
 **Working title:** A Provenance-Aware Trust Architecture for Tamper Localization and Integrity Verification in Multi-Modal Medical Imaging
-**Status:** Phase 0 in progress, Phase 2 acquisition running in parallel (2026-11-22).
+**Status:** Phases 0, 1, 1b and 2 (2a-2c) complete; Phase 3 complete for CT (items 1-8; the end-to-end path is CT only). Phase 4 preparation (CT input ablation, EXP-20261123-04) is running (2026-11-23).
 **Gates set by the project lead:** no cloud uploads until told (D-006). No paper drafting until told (D-007).
 
 ## 1. Scientific contribution (what must be shown)
@@ -13,6 +13,16 @@
 | N3 | Missing-provenance localization | H1, H6 | Forensic localization quality within the `Missing` stratum, labelled as suspicion |
 | N4 | Lightweight volumetric (2.5D) localization | H2 | 2.5D vs matched 2D on volumetric families (slice ops, lesion insertion/removal); same split and parameter budget |
 | N5 | Provenance-bound decision policy | H5, H6, H4 | Decision-table correctness. Selective risk/coverage with calibrated abstention |
+
+### Hypotheses (verbatim from the project command)
+- **H1:** A provenance-aware decision system reduces false authenticity claims under missing provenance compared with a binary detector.
+- **H2:** A compact 2.5D cross-slice model improves localization of selected volumetric manipulations over a matched 2D model.
+- **H3:** Modality-aware preprocessing and model branches improve CT/MRI generalization compared with a naive shared pipeline.
+- **H4:** Calibration improves selective decision-making under uncertain forensic evidence.
+- **H5:** The trust-state engine correctly distinguishes valid provenance, failed verification, missing provenance, untrusted signer, policy violation, and inconclusive forensic evidence.
+- **H6:** The full system improves localization under missing provenance while preserving cryptographic integrity guarantees when provenance is valid.
+
+Their operational tests are in `plans/phase4-plan.md` §1. Note that H1's false-authenticity rate is 0 by construction (D-002), so the empirical content of H1 is the binary detector's error and review-queue quality.
 
 ## 2. Milestones and success criteria
 
@@ -33,28 +43,29 @@
 **Done when:** each of the 8 provenance states is produced by a CLI integration test on real LIDC DICOM fixtures generated at test time (no committed patient data).
 
 ### Phase 2: Dataset foundation
-1. [~] Acquire LIDC-IDRI CT (running), MSD Task01 (running), MedForge-90K (running). CT-GAN and BraTS 2021 manual (`docs/data_acquisition.md`)
-2. Validate: counts, readability, transfer syntaxes, geometry (spacing, orientation, slice gaps), de-identification spot checks
-3. Metadata tables (Parquet under `derived/metadata`)
-4. Patient-level split, 70/15/15, fixed seed, stored in `configs/splits/` (IDs only, no image data). CT-GAN source patients forced into test (R-003)
-5. Pilot cohort: 30 CT patients + 30 MRI subjects drawn *within* the split (stratified), for pipeline bring-up
-6. Controlled tampering families with exact masks + JSON recipes (§3)
-7. Signed manifests for clean data. Trust-state simulation (strip, replay, foreign key, policy break, post-sign edit, lossless re-encode)
-8. Leakage, mask-validity and recipe-reproducibility tests
+1. [x] Acquire LIDC-IDRI CT, MSD Task01, MedForge-90K (brain-MRI subset), CT-GAN, BraTS 2023 GLI and MEN (`docs/data_acquisition.md`)
+2. [x] Validate: counts, readability, transfer syntaxes, geometry (spacing, orientation, slice gaps), de-identification spot checks
+3. [x] Metadata tables (Parquet under `derived/metadata`)
+4. [x] Patient-level split, 70/15/15, fixed seed, stored in `configs/splits/` (IDs only, no image data). CT-GAN source patients forced into test (R-003). Splits v2 groups MSD repeat scans (D-018)
+5. [x] Pilot cohort: 30 CT patients + 30 MRI subjects drawn *within* the split (stratified), for pipeline bring-up (`pilot_v2`)
+6. [x] Controlled tampering families with exact masks + JSON recipes (§3). Pilot set `derived/tampered/v2/pilot`, 616/620 written
+7. [x] Signed manifests for clean data. Trust-state simulation (strip, replay, foreign key, policy break, post-sign edit, lossless re-encode). Pilot: 6,776/6,776 decisions as expected (D-019)
+8. [x] Leakage, mask-validity and recipe-reproducibility tests (`--verify` replays every recipe and compares file hashes)
 **Done when:** a single command regenerates the pilot tampered set bit-identically from seeds, and the leakage tests pass.
 
 ### Phase 3: Model foundation
-1. Install a pinned torch/MONAI CUDA build. Verify GPU
-2. Patch/slab extraction (2D: single slice; 2.5D: k adjacent slices as channels, k ∈ {3,5})
-3. Compact 2D U-Net-style localizer and matched 2.5D variant (parameter counts within ±10%)
-4. Modality branches: CT (HU windowing, lung-field crop) vs MRI (per-volume z-score, multi-sequence). Naive shared baseline for H3
-5. Pilot training, peak VRAM < 10 GB recorded, AMP
-6. Temperature scaling / isotonic calibration on validation. Abstention band selection on validation
-7. ONNX export with parity test (PyTorch vs onnxruntime ≤ 1e-4). Rust `ort` integration with parity test
-8. End-to-end smoke test: DICOM → verify → infer → decide
+1. [x] Install a pinned torch/MONAI CUDA build. Verify GPU (D-020)
+2. [x] Patch/slab extraction (2D: single slice; 2.5D: k adjacent slices as channels, k ∈ {3,5})
+3. [x] Compact 2D U-Net-style localizer and matched 2.5D variant (parameter counts within ±10%)
+4. [x] Modality branches: CT (HU windowing; body crop, not lung, per D-021) vs MRI (per-volume z-score, multi-sequence). Naive shared baseline for H3
+5. [x] Pilot training, peak VRAM < 10 GB recorded, AMP (EXP-20261123-01: ≤1.07 GiB, bf16)
+6. [x] Temperature scaling / isotonic calibration on validation. Abstention band selection on validation (Platt primary after temperature failed on the prior shift; mid-gap band thresholds; D-022, EXP-20261123-03)
+7. [x] ONNX export with parity test (PyTorch vs onnxruntime ≤ 1e-4). Rust `ort` integration with parity test (8/8 pilot models: ≤ 2.9e-5; Rust = onnxruntime exactly; Rust calibration = Python on 450/450 volumes)
+8. [x] End-to-end smoke test: DICOM → verify → infer → decide (EXP-20261123-05: 60 held-out pilot CT series × 3 trust scenarios, all checks pass; CT only, MRI end to end not yet)
 **Done when:** the end-to-end smoke test passes on held-out pilot patients and the latency/VRAM figures are logged.
 
 ### Phase 4: Full evaluation
+**Plan:** `plans/phase4-plan.md` (2026-11-23). Decisions taken: delta cache, keep the R-018 cap with stratified reporting, MedForge via the naive 2D model (D-024); consistency checks feed the forensic state (D-023).
 Scale up the cohorts. Run the experiment matrix (§4) with ≥3 seeds. Run baselines, ablations, external CT-GAN and MedForge evaluation, missing-provenance and held-out-family tests, and calibration analysis. Results go to CSV/JSON in `results/`, with figures generated by script. Statistics: patient-level bootstrap 95% CIs, paired tests between matched models.
 
 ### Phase 5: Release (gated by the project lead)

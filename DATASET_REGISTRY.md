@@ -16,7 +16,7 @@ The primary unit is the patient or source subject. "Verified" means checked from
 | Online path | none (upload not authorized) |
 | Patients | 1,010 patients with CT, 1,018 CT series (8 patients have 2 CT series); 243,958 CT images. Collection page: 1,010 subjects, 244,527 images incl. DX/CR |
 | Modality / format | CT, DICOM |
-| Annotations | `LIDC-XML-only.zip` (9.03 MB), XML documentation `.doc`, `LIDC-IDRI-voi-array.zip`, `lidc-idri-nodule-counts-6-23-2015.xlsx`, `tcia-diagnosis-data-2012-04-20.xls`, each with SHA-256 in `annotations/SHA256SUMS` |
+| Annotations | `LIDC-XML-only.zip` (9.03 MB), XML documentation `.doc`, `LIDC-IDRI-voi-array.zip`, `lidc-idri-nodule-counts-6-23-2015.xlsx`, `tcia-diagnosis-data-2012-04-20.xls`, each with SHA-256 in `annotations/SHA256SUMS`. Both zips were re-hashed (matching SHA256SUMS) and extracted on 2026-11-23 to `annotations/LIDC-XML-only/` (1,319 files) and `annotations/LIDC-IDRI-voi-array/` (one XSD schema). The pipeline still reads the XMLs from the zip |
 | Preprocessing version | none yet |
 | Overlap risks | CT-GAN tampered scans are derived from LIDC (R-003). LUNA16 is a subset. |
 | Citation | Armato III SG et al. (2015) Data From LIDC-IDRI. TCIA. doi:10.7937/K9/TCIA.2015.LO9QL9SX; Armato SG 3rd et al. Med Phys 38:915–931 (2011) doi:10.1118/1.3528204. Plus the TCIA acknowledgement sentence and the TCIA citation (Clark et al. 2013) |
@@ -56,7 +56,7 @@ The primary unit is the patient or source subject. "Verified" means checked from
 | Overlap risks | Brain-MRI originals come from public sources (see paper). Domain mismatch with volumetric NIfTI (R-005) |
 | Citation | Chen et al., MedForge: Interpretable Medical Deepfake Detection via Forgery-aware Reasoning, arXiv:2603.18577 (2026); exact BibTeX from the dataset card |
 | Redistribution | C-UDA: computational use; do not redistribute the data |
-| Verification status | download in progress |
+| Verification status | **Brain-MRI subset complete (2026-11-22):** 130,449/130,449 Hub files at the pinned commit present (20,088 forgeries across 10 editors, 9,998 real); see RESEARCH_LOG |
 
 ## CT-GAN medical deepfakes (external CT tampering benchmark)
 | Field | Value |
@@ -69,6 +69,7 @@ The primary unit is the patient or source subject. "Verified" means checked from
 | Overlap risks | Source scans come from LIDC-IDRI, so their patients must be excluded from LIDC training/validation (R-003) |
 | Citation | Mirsky Y. et al., CT-GAN: Malicious Tampering of 3D Medical Imagery using Deep Learning, USENIX Security 2019 (arXiv:1901.03597) |
 | Verification status | Downloaded 2026-11-22 by the project lead and verified. 100 scans: `CT_Scans/EXP1_blind` 80, `EXP2_open` 20, all Explicit VR LE; `labels_exp1.csv` (133 rows) / `labels_exp2.csv` (36 rows) with columns type, uuid, slice, x, y; reviewer/AI response CSVs. **UIDs were re-anonymized**: 0/100 scans map to LIDC via Study/Series UID (R-003). A partial manual extraction at `raw/ct-gan/CT_Scans/` (1 file) is unused |
+| Derived external cache | `derived/external/ctgan/v1/` (2026-11-25, 17 GB, `medtamper.external.ctgan/1`). Per scan: HU volume in source order plus graded difference mask (\|Δ\| > 0/10/50 HU). 68 tampered, 30 untampered controls, 1 point-label-only (1402), 1 unmapped (1003); labels agree 108/108 FM/FB, 56/56 TM/TB (D-027, `plans/phase4i-ctgan.md`) |
 
 ## BraTS 2021 (MRI expansion; optional)
 | Field | Value |
@@ -89,6 +90,36 @@ The primary unit is the patient or source subject. "Verified" means checked from
 ## BraTS 2023 — additional archives present (downloaded 2026-11-22 by the project lead)
 | Archive | Content | Size | SHA-256 | Integrity | Planned use |
 |---|---|---|---|---|---|
-| `ASNR-MICCAI-BraTS2023-GLI-Challenge-ValidationData.zip` | 219 glioma cases, 4 sequences, **no labels** (1,096 members) | 2,363,186,157 B (2.39 GB unpacked) | `a280cfb88d5f075d39036e0640040e000dab895b49d54d00acd7fc62c87dac52` | all CRCs OK; no unsafe paths | unlabelled clean controls only |
-| `ASNR-MICCAI-BraTS2023-MEN-Challenge-TrainingData.zip` | 1,000 meningioma cases, 4 sequences + segmentation (6,001 members) | 20,178,168,566 B (20.7 GB unpacked) | `1bacab417db1f37c67116340770dc48fa5f7a0bd03ef7d6b9ee6e1bbcd07063c` | all CRCs OK; no unsafe paths | second MRI source with an unseen tumour type (generalization test), CC BY-NC 4.0 |
-| `ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData.zip` (syn51514132) | 1,251 glioma cases with labels | 12.27 GB | — | **pending download** (project lead) | primary BraTS expansion |
+| `ASNR-MICCAI-BraTS2023-GLI-Challenge-ValidationData.zip` | 219 glioma cases, 4 sequences, **no labels** (1,096 members) | 2,363,186,157 B (2.39 GB unpacked) | `a280cfb88d5f075d39036e0640040e000dab895b49d54d00acd7fc62c87dac52` | all CRCs OK; no unsafe paths. **Extracted 2026-11-23** to `raw/brats2023-gli/validation/` (SHA-256 re-checked, 876 files, 2,392,941,647 B; `EXTRACTION.json`). Headers: 219 cases × {t1c, t1n, t2f, t2w}, all 240×240×155 at 1.0 mm; int16 (717) or float32 (159) on disk; 199 subjects (20 with a second timepoint `-001`, which must share a split). 20 volumes fully decoded (the other 856 were header-read only). The BraTS-GLI-01760-000 t2w volume reaches the int16 ceiling (max 32767), so normalization must use robust percentiles. None of the 219 IDs appear in `BraTS2023_2017_GLI_Mapping.xlsx`, so overlap with MSD cannot be excluded from IDs alone; image-level dedup is pending with the training set (R-004) | unlabelled clean controls only |
+| `ASNR-MICCAI-BraTS2023-MEN-Challenge-TrainingData.zip` | 1,000 meningioma cases, 4 sequences + segmentation (6,001 members) | 20,178,168,566 B (20.7 GB unpacked) | `1bacab417db1f37c67116340770dc48fa5f7a0bd03ef7d6b9ee6e1bbcd07063c` | all CRCs OK; no unsafe paths. **Extracted 2026-11-23** to `raw/brats2023-men/training/BraTS-MEN-Train/` (SHA-256 re-checked; 5,000 files, 20,695,540,133 B; `EXTRACTION.json`). Headers: 1,000 cases × {t1c, t1n, t2f, t2w, seg}, all 240×240×155 at 1.0 mm; images float32, seg uint16. 944 distinct subject numbers: 56 cases share a number with another case (suffixes -001 to -013), so splits must group by subject number. 100 segmentations decoded (every 10th): label values {0, 1, 2, 3}, none empty, label 3 present in all 100 | second MRI source with an unseen tumour type (generalization test), CC BY-NC 4.0 |
+| `ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData.zip` (syn51514132) | 1,251 glioma cases with labels (6,255 files) | 13,172,616,844 B (13.39 GB unpacked) | `e1f6b0ff1320dcf2fc1d472cdf823190446783701f2dd705ac3b4c14a2a97d3f` | downloaded by the project lead 2026-11-23; all CRCs OK, no unsafe paths. The Synapse `manifest.csv` has no entry for this zip, so there is no publisher MD5. Extracted to `raw/brats2023-gli/training/`. Headers: 1,251 × {t1c, t1n, t2f, t2w, seg}, all 240×240×155 at 1.0 mm; images int16 (4,240) or float32 (764), seg float32. 1,133 subjects (118 with `-001`). All IDs appear in the mapping sheet. 126 segmentations decoded: labels {0, 1, 2, 3}, none empty, label 3 absent in 2 | primary BraTS expansion; overlap with MSD below |
+| `meta/BraTS-GLI-fastlane.tar.gz` | 5 GLI cases × 4 sequences + `seg` (sample/test data) | 82,207,292 B | `3a706d3b8e1f39411887c980b2ee5f62a7fa314a88811cdc0f5f8909d05126e5` | extracted 2026-11-23 to `fastlane-gli/` (tar `data` filter; no links or unsafe paths). The 20 images are **byte-identical to validation cases** BraTS-GLI-00001-000/-001, 00013-000/-001, 00015-000, so these 5 validation cases have public labels | not an extra source; keep the 5 cases grouped with validation |
+| `meta/BraTS-Local-Synthesis-fastlane.tar.gz` | the same 5 cases: t1n, t1n-voided, mask, mask-healthy (local-inpainting task sample) | 28,541,783 B | `981c97f4bf2b39543d62e2815f71cb2edcab67be97631a938bd72f23a27ae54c` | extracted 2026-11-23 to `fastlane-local-synthesis/` | reference only (unused) |
+
+## BraTS 2023 GLI ↔ MSD Task01 overlap (R-004, measured 2026-11-23)
+- **Method:** the Phase 2a FLAIR fingerprint (24×24×16 area pooling, z-score) of every GLI t2f (1,251 training + 219 validation), in all 8 axis-flip variants (the releases store different affines), against the stored MSD fingerprints. Outputs: `derived/metadata/brats2023_gli_vs_msd_v1.{csv,npy}` and `brats2023_gli_msd_matches_v1.csv`.
+- **Result:** **262 GLI training cases are exact MSD scans** (r > 0.999, all under the same x/y flip; median whole-tumour Dice 1.0, and 24 below 0.95 because BraTS 2021+ revised the labels). With MSD's internal duplicates, they cover **378 of the 484 MSD cases**. No best-match r falls in (0.98, 0.999], so the separation is clean. All 262 carry a BraTS 2017 ID. 23 other BraTS2017-linked cases (TCIA 6xx IDs) are not in MSD (best r <= 0.977). **106 MSD cases have no GLI 2023 counterpart.**
+- **Validation set:** 0 of 219 GLI validation cases match MSD or GLI training.
+- **Consequence:** never mix MSD and GLI 2023 without inheriting groups. Any GLI split must place these 262 cases, and their BraTS subjects, with their MSD group. The same analysis exposed MSD repeat scans that splits v1 had separated (D-018). Splits v2 links 162 near-duplicate and 103 longitudinal pairs into 309 MSD patient groups (216/48/45); `configs/splits/msd_patient_links_v2.csv` lists every link with its reason.
+
+## Delta cache v2 (derived; full cohort; D-024)
+- **What:** each subject's clean volume plus a verified sparse delta per tampered variant (`E:/MedicalTamperData/derived/delta/v2/`, `manifest.json` schema `medtamper.delta/1`). Covers all LIDC and MSD subjects in splits v2, all splits, all 12 families (held-out families for test subjects only). Built by `scripts/build_delta_cache.py` from tamper config v2.
+- **Acceptance (2026-11-23):** built first for the 60 pilot subjects.
+  - 616/616 recipes are byte-identical to `derived/tampered/v2/pilot`.
+  - 450/450 reconstructions equal the verified legacy cache v2 (`image.npy`, `mask_changed.npy`) bit for bit, with 0 differences.
+  - The same 4 samples were skipped (MSD `lesion_removal` above `max_region_voxels`).
+  - 8.1 GB for 60 subjects (105 min, 1 worker, under CPU contention).
+- **Full build:** first started 2026-11-23 23:06 with 2 workers. It stalled at 00:19 when LIDC-IDRI-0066 (733 slices, the largest series; median 141) failed in a worker, most likely from memory exhaustion. The subject builds cleanly on its own (541 s, 1 worker). The builder was fixed and the build restarted 2026-11-24 04:27 (2 workers, then a 1-worker retry pass for any failed subject). Resumable; it reuses verified subjects.
+- **Full build result (finished 2026-11-25 08:36):**
+  - first pass exit 0 after 28.1 h (estimate was ~16 h); no subject failed, so the retry pass was not needed;
+  - **1,494 subjects** (LIDC 1,010 = 706/151/153 train/val/test; MSD 484 = 324/96/64), **15,301 samples**, **230.1 GB** (230,143,630,652 bytes); E: has 135 GB free afterwards;
+  - samples by split: LIDC 7,058/1,510/1,811, MSD 3,240/960/722;
+  - every subject has all 10 training families except the skips below. The held-out families are on test subjects only: `inpaint` 217 (153 LIDC + 64 MSD) and `lesion_removal` 147 (129 LIDC + 18 MSD).
+- **73 skipped samples, all expected by the recipe rules:**
+  - MSD `lesion_removal`, 46: the whole tumour exceeds `max_region_voxels` (R-018). Only 18/64 MSD test subjects are eligible.
+  - LIDC `lesion_removal`, 24: no nodule clusters.
+  - LIDC `lesion_insertion`, 3: no centre inside the radius-eroded anatomy.
+- **Post-build checks (2026-11-25, log `E:/MedicalTamperData/logs/delta_full_postcheck.log`):**
+  - pilot cross-check on the full cache: 616/616 recipes byte-identical and 450/450 reconstructions bit-identical to the legacy cache, 0 differences;
+  - stratified spot check: 75 samples (seed 20261125; 3 per dataset × family, plus the first, last and largest samples) reconstructed with every file hash and reconstructed image/mask hash verified, 0 failures.
+- **Series choice for non-pilot LIDC patients:** gap-free first, then most slices, then UID (the pilot's own order, without its pilot-only filters). Pilot subjects keep their exact pilot series. 8/1,010 patients have more than one series, and 2 patients have gaps in every series. All 1,018 series satisfy the lossless rescale contract (slope 1, integer intercept).

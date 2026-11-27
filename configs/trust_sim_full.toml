@@ -1,0 +1,10 @@
+version = "v2"
+out_dir = "derived/trust_sim"
+verifier = "rust/target/release/medtamper-verify"
+split = "test"
+verifier_threads = 3
+min_free_gb = 60
+not_before = "2020-01-01T00:00:00Z"
+expired_not_after = "2021-01-01T00:00:00Z"
+modality = { lidc = "CT", msd = "MR" }
+scenarios = ["source_signed", "stripped", "stripped_required", "malformed", "forged_manifest", "foreign_signer", "expired_signer", "replayed", "unauthorized_modality", "signed_after_tamper", "lossless_derivation"]

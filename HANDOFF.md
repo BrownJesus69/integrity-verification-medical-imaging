@@ -1,12 +1,12 @@
 # Handoff
 
-_Session end: 2026-11-22 · branch `main`_
+_Session end: 2026-11-23 · branch `main`_
 
 ## Objective
-Build and evaluate a provenance-aware trust architecture for CT/MRI tamper localization. Phases 0 and 1 (DICOM) are done. Next: Phase 1b (NIfTI hashing) and Phase 2 (metadata tables, patient-level splits, controlled tampering).
+Build and evaluate a provenance-aware trust architecture for CT/MRI tamper localization. Done so far: Phases 0, 1 (DICOM), 1b (NIfTI), 2 (metadata/splits, controlled tampering, trust-state simulation) and 3a-3c (localizers, calibration, ONNX/Rust inference). Next: the Phase 3 end-to-end smoke test.
 
 ## Read first
-`PROJECT_STATE.md` → `MASTER_PLAN.md` → `docs/architecture.md` → `DECISIONS.md` → `RISKS.md` → `DATASET_REGISTRY.md`
+`PROJECT_STATE.md` → `MASTER_PLAN.md` → `docs/architecture.md` → `DECISIONS.md` (D-017 tampering, D-018 MSD patient grouping, D-019 trust simulation, D-020 ML environment, D-021 localizer design, D-022 calibration and Rust inference contract) → `EXPERIMENT_REGISTRY.md` (EXP-20261123-01…03) → `RISKS.md` → `DATASET_REGISTRY.md`
 
 ## Standing instructions from the project lead
 - Do **not** upload any data or artifacts to the cloud until told.
@@ -19,23 +19,58 @@ Build and evaluate a provenance-aware trust architecture for CT/MRI tamper local
 cd rust; cargo fmt --all --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace
 ```
 ```powershell
-# Python (basetemp avoids the locked %TEMP%\pytest-of-adity, R-016)
-cd python; uv sync; uv run ruff check .; uv run pytest -q --basetemp "$env:LOCALAPPDATA\Temp\medtamper-pytest" -p no:cacheprovider
+# Python (a fresh basetemp avoids locked temp dirs, R-016)
+cd python; uv sync; uv run ruff check .; uv run ruff format --check .; uv run pytest -q --basetemp "$env:LOCALAPPDATA\Temp\medtamper-pytest-$(Get-Random)" -p no:cacheprovider
 ```
 ```powershell
-# Resume or verify the LIDC download (idempotent)
-python python/scripts/acquire/download_lidc_idri.py --all --workers 4
+# Splits (configs/data.toml [splits] version), pilot cohort, tampered set and its replay check (configs/tamper.toml)
+cd python; uv run python scripts/make_splits.py; uv run python scripts/make_pilot_cohort.py; uv run python scripts/make_tampered.py --workers 2; uv run python scripts/make_tampered.py --verify
+```
+Generation takes ~32 min and `--verify` ~63 min for the pilot. Logs go to `E:\MedicalTamperData\logs\tamper_pilot_v2_*.log`.
+```powershell
+# Trust-state simulation (configs/trust_sim.toml); needs the release verifier. ~27 min for the pilot; exits 1 on any unexpected decision
+cd rust; cargo build --release -p verifier; cd ..\python; uv run python scripts/simulate_trust_states.py --overwrite
 ```
 
+```powershell
+# Localizer cache (configs/train.toml; ~21 min, 62 GB; use 1 worker on this machine) and one pilot training run (5-12 min on the GPU)
+cd python; uv run python scripts/build_cache.py --workers 1; uv run python scripts/train_localizer.py --run ct_3 --device cuda
+```
+```powershell
+# Calibration (configs/calibration.toml v2), ONNX export (configs/export.toml) and the Python reference for the Rust cross-check; seconds per run
+cd python; uv run python scripts/calibrate.py --run-id <run_id>; uv run python scripts/export_onnx.py --run-id <run_id>; uv run python scripts/calibration_crosscheck.py --run-id <run_id>
+```
+```powershell
+# Rust parity tests against real artifacts (ignored by default)
+cd rust; $env:MEDTAMPER_ORT_DYLIB = (Resolve-Path ..\python\.venv\Lib\site-packages\onnxruntime\capi\onnxruntime.dll).Path; $env:MEDTAMPER_ONNX_FIXTURE = "E:\MedicalTamperData\checkpoints\<run_id>\onnx\fixture"; $env:MEDTAMPER_CALIBRATION_DIR = "E:\MedicalTamperData\experiments\calibration\v2\<run_id>"; cargo test -p inference -- --ignored
+```
+An interrupted cache build leaves `manifest.partial.json`. Training refuses the cache until a rerun of `build_cache.py` completes; the rerun re-hashes finished samples and reuses them.
+
 ## Background jobs at session end
-- LIDC full download: `E:\MedicalTamperData\logs\lidc_full_download.log` (last line shows progress; `exit=` is appended at the end)
-- MedForge brain subset: complete and verified (logs `medforge_brain_download*.log`, `medforge_gt_download3.log`). `E:\mf` is a leftover temporary download folder holding only duplicates and an HF cache; it can be deleted by hand
+- None.
 
 ## Exact next steps
-1. Confirm the LIDC download finished: `exit=0` in the log, and 1,018 `.complete` markers. Re-run the script if anything failed.
-2. Run the full LIDC transfer-syntax/geometry inventory. Record it in RESEARCH_LOG and DATASET_REGISTRY.
-3. Phase 1b: NIfTI canonicalization in `dicom-integrity` (or a sibling crate) feeding the same manifest/trust path. Then Phase 2. To demo the CLI: `medtamper-verify keygen|trust-store init|trust-store add-key|sign|verify` (see `cargo run -p verifier -- --help`).
-4. When CT-GAN arrives: verify, extract safely, map scans to LIDC patients (R-003).
+1. **Project lead:** commit the working tree (Phases 2b–4 code and records; leave `pilot_v1.*` out). Phase 4 matrix runs should start from a commit.
+2. **Full-cohort delta build: done 2026-11-25.** 1,494 subjects, 15,301 samples, 230 GB; pilot cross-check and spot check passed. Counts are in DATASET_REGISTRY. Rebuild command, if ever needed: `cd python; uv run python scripts/build_delta_cache.py --dataset all --split all --workers 2`.
+3. **After the build:**
+   - run `scripts/bench_loader.py` on real data (legacy vs delta, crop-first);
+   - run the per-modality learning-curve runs with `cache_backend = "delta"` and a `[learning_curve]` table (plans/phase4-plan.md §3 4c);
+   - freeze the iteration budgets in DECISIONS.
+4. **Then:**
+   - **Training matrix (24 runs, 3 seeds).** Add `[matrix]` (runs, seeds, per-modality iterations) to `configs/train.toml` once the budgets are frozen; the naive (`both`) budget needs the project lead's choice. Then `cd python; uv run python scripts/run_matrix.py --status` and `--next N` (one GPU job at a time; `--retry-failed` reruns crashed attempts).
+   - **Calibration (Platt)** on val for every run: `scripts/calibrate.py --run-id ...`.
+   - **Test predictions**, once per frozen and calibrated run: `uv run python scripts/predict_split.py --run-id <id> --split test`. The largest CT series needs ~3 GB of RAM; each test access is appended to `experiments/predictions/v1/test_access.jsonl`.
+   - **Test-set evaluation** E1–E9 with the P2 statistics.
+   - **E8 externals:** CT-GAN; MedForge via naive 2D.
+   - **E9 timings** on an idle machine: `cargo build --release -p verifier -p bench`, then `target/release/medtamper-bench --config ../configs/bench.toml --out <file> hash|series|inference ...`.
+5. **Open engineering items:**
+   - rerun the E2E smoke under `analysis/2` with the frozen consistency config;
+   - optional builder speed-ups (anatomy caching, copy-free hashing) need a new acceptance run;
+   - MRI end to end in Rust (lower priority).
+6. **Memory rule on this machine:** at most one heavy job beside a long build. No DataLoader workers. Single-threaded BLAS for test runs.
+
+## Data housekeeping
+- 2026-11-23: `derived/tampered/v1` (superseded, 32 GB) was deleted on the project lead's instruction. The project lead deleted `E:\mf`. E: has 399 GB free.
 
 ## Cleanup needing an elevated (admin) PowerShell (R-016)
 ```powershell
@@ -46,4 +81,4 @@ cd "D:\Papers\Integrity Verification in Medical Imaging"; takeown /f python\.pyt
 ```
 
 ## Current experiment / dataset / paper
-No experiments run. Datasets: see PROJECT_STATE. Paper: on hold.
+EXP-20261123-01…03 done (Phase 3 bring-up, probe, calibration/parity; not hypothesis evidence). Datasets: see PROJECT_STATE. Paper: on hold.

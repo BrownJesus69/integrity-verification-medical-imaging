@@ -1,8 +1,9 @@
-use crate::Commands;
+use crate::{analyze, Commands};
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
 use clap::{Args, Subcommand};
-use dicom_integrity::{digest_path, nifti::object_ref_for, ContentDigest};
+use dicom_integrity::consistency::{self, BoundReport, ConsistencyConfig};
+use dicom_integrity::{digest_path, digest_path_with_pixels, nifti::object_ref_for, ContentDigest};
 use manifest::{
     ManifestBody, ObjectEntry, PublicKeyFile, SecretKeyFile, SignedManifest, Subject, SubjectKind,
 };
@@ -39,7 +40,14 @@ pub(crate) struct SignArgs {
     series_dir: PathBuf,
 }
 #[derive(Args)]
+#[command(group(clap::ArgGroup::new("forensic_source").args(["analysis", "model"])))]
 pub(crate) struct VerifyArgs {
+    #[arg(long, requires = "consistency", conflicts_with_all = ["model", "calibration", "ort_dylib"])]
+    analysis: Option<PathBuf>,
+    #[arg(long, requires = "forensic_source")]
+    consistency: Option<PathBuf>,
+    #[command(flatten)]
+    model: analyze::ModelArgs,
     #[arg(long)]
     trust_store: PathBuf,
     #[arg(long)]
@@ -221,12 +229,46 @@ fn optional_read(path: Option<&Path>) -> Result<Option<Vec<u8>>> {
     path.map(read).transpose()
 }
 fn verify(args: VerifyArgs) -> Result<i32> {
-    let d = match digest_path(&args.series_dir) {
+    let begin = std::time::Instant::now();
+    let (d, pixels) = match if args.model.model.is_some() || args.analysis.is_some() {
+        digest_path_with_pixels(&args.series_dir)
+    } else {
+        digest_path(&args.series_dir).map(|d| (d, None))
+    } {
         Ok(d) => d,
         Err(e) => {
             eprintln!("{e}");
             return Ok(3);
         }
+    };
+    let read_ms = begin.elapsed().as_secs_f64() * 1000.0;
+    let consistency = args
+        .consistency
+        .as_deref()
+        .map(|path| bound_report(path, pixels.as_ref()))
+        .transpose()?;
+    let forensic = if let Some(path) = args.analysis.as_deref() {
+        analyze::load_bound(
+            path,
+            &d,
+            consistency.as_ref().context("--consistency is required")?,
+        )?
+    } else if args.model.model.is_some() {
+        match analyze::analyze(
+            &d,
+            pixels.as_ref(),
+            &args.model,
+            read_ms,
+            consistency.clone().context("--consistency is required")?,
+        ) {
+            Err(analyze::AnalysisError::Ct(error)) => {
+                eprintln!("{error}");
+                return Ok(3);
+            }
+            result => result?.forensic_state,
+        }
+    } else {
+        ForensicState::NotRun
     };
     let store = TrustStore::from_json(&read(&args.trust_store)?)?;
     let now = args
@@ -249,19 +291,38 @@ fn verify(args: VerifyArgs) -> Result<i32> {
     let parent = optional_read(args.parent.as_deref())?;
     let content = summary(&d);
     let (p, pol) = evaluate_provenance(bytes.as_deref(), parent.as_deref(), &content, &store, now);
-    let decision = decide(&p, &pol, &ForensicState::NotRun);
+    let decision = decide(&p, &pol, &forensic);
     if let Some(path) = args.audit_log {
         let id = bytes
             .as_deref()
             .and_then(|b| SignedManifest::from_json(b).ok())
             .map(|m| m.body.manifest_id);
-        let line = serde_json::json!({"timestamp_utc":now.to_rfc3339_opts(SecondsFormat::Secs,true),"verifier_version":env!("CARGO_PKG_VERSION"),"study_uid":content.study_uid,"series_uid":content.series_uid,"case_id":content.case_id,"manifest_id":id,"action":decision.action,"label":decision.label,"basis":decision.basis,"provenance":decision.provenance,"policy":decision.policy});
+        let mut line = serde_json::json!({"timestamp_utc":now.to_rfc3339_opts(SecondsFormat::Secs,true),"verifier_version":env!("CARGO_PKG_VERSION"),"study_uid":content.study_uid,"series_uid":content.series_uid,"case_id":content.case_id,"manifest_id":id,"action":decision.action,"label":decision.label,"basis":decision.basis,"provenance":decision.provenance,"policy":decision.policy,"forensic":decision.forensic});
+        if let Some(report) = &consistency {
+            line["consistency"] = serde_json::to_value(report)?;
+            line["interpretation"] = serde_json::json!(analyze::INTERPRETATION);
+        }
         let mut f = OpenOptions::new().create(true).append(true).open(path)?;
         let mut encoded = serde_json::to_vec(&line)?;
         encoded.push(b'\n');
         f.write_all(&encoded)?;
     }
-    println!("{}", serde_json::to_string(&decision)?);
+    #[derive(serde::Serialize)]
+    struct DecisionOutput<'a> {
+        #[serde(flatten)]
+        decision: &'a trust_policy::TrustDecision,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        interpretation: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        consistency: Option<&'a BoundReport>,
+    }
+    let output = DecisionOutput {
+        decision: &decision,
+        consistency: consistency.as_ref(),
+        interpretation: (!matches!(forensic, ForensicState::NotRun))
+            .then_some(analyze::INTERPRETATION),
+    };
+    println!("{}", serde_json::to_string(&output)?);
     Ok(match decision.action {
         Action::Accept | Action::AcceptWithAdvisory => 0,
         Action::ReviewRequired => 10,
@@ -327,6 +388,17 @@ fn store(command: StoreCommand) -> Result<()> {
         }
     }
 }
+fn bound_report(
+    path: &Path,
+    pixels: Option<&dicom_integrity::SeriesPixels>,
+) -> Result<BoundReport> {
+    let (config, config_sha256) = ConsistencyConfig::load(path)?;
+    let empty = dicom_integrity::SeriesGeometry::default();
+    Ok(BoundReport {
+        config_sha256,
+        report: consistency::check(pixels.map(|p| &p.geometry).unwrap_or(&empty), &config),
+    })
+}
 pub(crate) fn run(command: Commands) -> Result<i32> {
     match command {
         Commands::Keygen { out_dir, name } => {
@@ -349,6 +421,56 @@ pub(crate) fn run(command: Commands) -> Result<i32> {
         }
         Commands::Hash { series_dir } => {
             println!("{}", serde_json::to_string(&digest_path(&series_dir)?)?)
+        }
+        Commands::Check {
+            consistency,
+            series_dir,
+        } => {
+            let result = (|| -> Result<serde_json::Value> {
+                let (d, p) = digest_path_with_pixels(&series_dir)?;
+                let bound = bound_report(&consistency, p.as_ref())?;
+                let (study, series) = match &d {
+                    ContentDigest::DicomSeries(s) => (Some(&s.study_uid), Some(&s.series_uid)),
+                    _ => (None, None),
+                };
+                Ok(
+                    serde_json::json!({"schema":"medtamper.consistency/1","interpretation":consistency::INTERPRETATION,"config_sha256":bound.config_sha256,"content":{"study_uid":study,"series_uid":series,"series_structure_sha256":d.series_structure_sha256(),"n_instances":d.instances().len()},"report":bound.report}),
+                )
+            })();
+            match result {
+                Ok(value) => println!("{}", serde_json::to_string(&value)?),
+                Err(error) => {
+                    eprintln!("{error}");
+                    return Ok(3);
+                }
+            }
+        }
+        Commands::Analyze(args) => {
+            let start = std::time::Instant::now();
+            let (d, pixels) = match digest_path_with_pixels(&args.series_dir) {
+                Ok(value) => value,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return Ok(3);
+                }
+            };
+            let result = match analyze::analyze(
+                &d,
+                pixels.as_ref(),
+                &args.settings,
+                start.elapsed().as_secs_f64() * 1000.0,
+                bound_report(&args.consistency, pixels.as_ref())?,
+            ) {
+                Err(analyze::AnalysisError::Ct(error)) => {
+                    eprintln!("{error}");
+                    return Ok(3);
+                }
+                result => result?,
+            };
+            if let Some(path) = args.out {
+                json(&path, &result, false)?;
+            }
+            println!("{}", serde_json::to_string(&result)?);
         }
         Commands::Sign(args) => sign(args)?,
         Commands::Verify(args) => return verify(args),

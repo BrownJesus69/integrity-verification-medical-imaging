@@ -1,0 +1,5 @@
+version = "v1"
+opset = 18
+parity_atol = 0.0001
+seed = 2026112301
+parity_shapes = [[1, 256, 256], [2, 512, 512], [1, 240, 240]]

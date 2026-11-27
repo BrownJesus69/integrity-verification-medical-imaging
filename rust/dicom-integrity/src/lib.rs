@@ -53,6 +53,9 @@ pub enum IntegrityError {
     /// Pixel format is not supported.
     #[error("unsupported pixel format: {0}")]
     UnsupportedPixelFormat(String),
+    /// Analysis accepts only single-frame instances.
+    #[error("multi-frame instance unsupported for analysis: {0}")]
+    MultiFrame(PathBuf),
     /// Stored pixel length is inconsistent with dimensions.
     #[error("malformed pixel data at {0}")]
     MalformedPixelData(PathBuf),
@@ -77,6 +80,8 @@ pub enum IntegrityError {
     #[error("malformed voxel data at {0}")]
     MalformedVoxelData(PathBuf),
 }
+pub mod consistency;
+pub use consistency::{InstanceGeometry, SeriesGeometry};
 pub mod nifti;
 pub use nifti::{digest_nifti_set, NiftiSetDigest, NIFTI_CANON};
 
@@ -116,9 +121,21 @@ impl ContentDigest {
 /// Digest a path: a `.nii`/`.nii.gz` file, or a directory holding only DICOM (`.dcm`)
 /// or only NIfTI files (non-recursive). Mixed directories fail with `MixedContent`.
 pub fn digest_path(path: &Path) -> Result<ContentDigest, IntegrityError> {
+    digest_path_impl(path, false).map(|(d, _)| d)
+}
+/// Digest content while retaining the exact canonical DICOM pixels; NIfTI returns None.
+pub fn digest_path_with_pixels(
+    path: &Path,
+) -> Result<(ContentDigest, Option<SeriesPixels>), IntegrityError> {
+    digest_path_impl(path, true)
+}
+fn digest_path_impl(
+    path: &Path,
+    retain: bool,
+) -> Result<(ContentDigest, Option<SeriesPixels>), IntegrityError> {
     let meta = fs::metadata(path).map_err(|e| invalid(path, e))?;
     if meta.is_file() {
-        return digest_nifti_set(path).map(ContentDigest::NiftiSet);
+        return digest_nifti_set(path).map(|d| (ContentDigest::NiftiSet(d), None));
     }
     let (mut dcm, mut nii) = (false, false);
     for e in fs::read_dir(path).map_err(|e| invalid(path, e))? {
@@ -137,8 +154,8 @@ pub fn digest_path(path: &Path) -> Result<ContentDigest, IntegrityError> {
     }
     match (dcm, nii) {
         (true, true) => Err(IntegrityError::MixedContent(path.into())),
-        (false, true) => digest_nifti_set(path).map(ContentDigest::NiftiSet),
-        _ => digest_series(path).map(ContentDigest::DicomSeries),
+        (false, true) => digest_nifti_set(path).map(|d| (ContentDigest::NiftiSet(d), None)),
+        _ => digest_series_impl(path, retain).map(|(d, p)| (ContentDigest::DicomSeries(d), p)),
     }
 }
 /// Supported content hash algorithms.
@@ -188,15 +205,46 @@ pub struct SeriesDigest {
     /// Digest covering ordered membership and instance hashes.
     pub series_structure_sha256: String,
 }
+/// Decoded stored values and rescale metadata for a single frame.
+#[derive(Debug, Clone)]
+pub struct SlicePixels {
+    /// Canonically masked and sign-extended values, row-major.
+    pub stored: Vec<i32>,
+    /// Optional DICOM rescale slope.
+    pub rescale_slope: Option<f64>,
+    /// Optional DICOM rescale intercept.
+    pub rescale_intercept: Option<f64>,
+}
+/// Pixels from the same read and position order as the canonical digest.
+#[derive(Debug, Clone)]
+pub struct SeriesPixels {
+    /// Geometry retained from the same read, in digest position order.
+    pub geometry: SeriesGeometry,
+    /// Rows per slice.
+    pub rows: usize,
+    /// Columns per slice.
+    pub cols: usize,
+    /// Frames in canonical position order.
+    pub slices: Vec<SlicePixels>,
+    /// DICOM modality.
+    pub modality: String,
+    /// Study identity.
+    pub study_uid: String,
+    /// Series identity.
+    pub series_uid: String,
+}
 /// Opaque geometric and fallback ordering information.
 #[derive(Debug, Clone)]
 pub struct OrderKey {
+    geometry: Option<InstanceGeometry>,
     ipp: Option<Vec<f64>>,
     iop: Option<Vec<f64>>,
     number: Option<i32>,
     study: String,
     series: String,
     modality: String,
+    pixels: Option<SlicePixels>,
+    shape: (usize, usize),
 }
 fn invalid(path: &Path, e: impl std::fmt::Display) -> IntegrityError {
     IntegrityError::InvalidInput {
@@ -253,7 +301,7 @@ fn syntax(uid: &str) -> Result<(), IntegrityError> {
 /// Input is PIXEL_CANON, NUL, six u32-LE dimensions/format values (rows, columns,
 /// frames, samples, bits stored, representation), trimmed photometric text, NUL,
 /// then i32-LE decoded values. Container width and one trailing pad byte are excluded.
-fn pixels(o: &DefaultDicomObject, p: &Path) -> Result<String, IntegrityError> {
+fn decoded_pixels(o: &DefaultDicomObject, p: &Path) -> Result<(String, Vec<i32>), IntegrityError> {
     syntax(o.meta().transfer_syntax())?;
     let rows = int(o, tags::ROWS, p)?;
     let cols = int(o, tags::COLUMNS, p)?;
@@ -297,6 +345,7 @@ fn pixels(o: &DefaultDicomObject, p: &Path) -> Result<String, IntegrityError> {
     }
     h.update(string(o, tags::PHOTOMETRIC_INTERPRETATION, p)?);
     h.update([0]);
+    let mut values = Vec::with_capacity(expected / width);
     for chunk in bytes[..expected].chunks_exact(width) {
         let mut b = [0; 4];
         b[..width].copy_from_slice(chunk);
@@ -308,8 +357,9 @@ fn pixels(o: &DefaultDicomObject, p: &Path) -> Result<String, IntegrityError> {
             (raw & (u32::MAX >> shift)) as i32
         };
         h.update(value.to_le_bytes());
+        values.push(value);
     }
-    Ok(hex::encode(h.finalize()))
+    Ok((hex::encode(h.finalize()), values))
 }
 /// Read a file, hash pixels and allow-listed metadata, and retain ordering data.
 ///
@@ -326,8 +376,27 @@ fn pixels(o: &DefaultDicomObject, p: &Path) -> Result<String, IntegrityError> {
 /// Metadata input is META_CANON + NUL then each u32-BE tag and an absence byte,
 /// or 1 + trimmed multi-string values joined with backslash + NUL for present tags.
 pub fn digest_instance_file(path: &Path) -> Result<(InstanceDigest, OrderKey), IntegrityError> {
+    digest_instance_impl(path, false)
+}
+#[cfg(test)]
+fn pixels(o: &DefaultDicomObject, p: &Path) -> Result<String, IntegrityError> {
+    decoded_pixels(o, p).map(|(d, _)| d)
+}
+fn rescale(o: &DefaultDicomObject, t: Tag, p: &Path) -> Result<Option<f64>, IntegrityError> {
+    o.element_opt(t)
+        .map_err(|e| invalid(p, e))?
+        .map(|v| v.to_float64().map_err(|e| invalid(p, e)))
+        .transpose()
+}
+fn digest_instance_impl(
+    path: &Path,
+    retain: bool,
+) -> Result<(InstanceDigest, OrderKey), IntegrityError> {
     let o = open_file(path).map_err(|e| invalid(path, e))?;
-    let pixel_sha256 = pixels(&o, path)?;
+    if retain && optional_int(&o, tags::NUMBER_OF_FRAMES, path)?.unwrap_or(1) != 1 {
+        return Err(IntegrityError::MultiFrame(path.into()));
+    }
+    let (pixel_sha256, stored) = decoded_pixels(&o, path)?;
     let mut h = Sha256::new();
     h.update(META_CANON);
     h.update([0]);
@@ -354,7 +423,46 @@ pub fn digest_instance_file(path: &Path) -> Result<(InstanceDigest, OrderKey), I
         .map_err(|e| invalid(path, e))?
         .map(|v| v.to_int::<i32>().map_err(|e| invalid(path, e)))
         .transpose()?;
+    let retained = if retain {
+        Some(SlicePixels {
+            stored,
+            rescale_slope: rescale(&o, tags::RESCALE_SLOPE, path)?,
+            rescale_intercept: rescale(&o, tags::RESCALE_INTERCEPT, path)?,
+        })
+    } else {
+        None
+    };
+    let retained_geometry = if retain {
+        Some(InstanceGeometry {
+            ipp: geometry(&o, tags::IMAGE_POSITION_PATIENT, 3, path)?.map(|v| [v[0], v[1], v[2]]),
+            iop: geometry(&o, tags::IMAGE_ORIENTATION_PATIENT, 6, path)?
+                .map(|v| [v[0], v[1], v[2], v[3], v[4], v[5]]),
+            instance_number: number,
+            slice_thickness: geometry(&o, tags::SLICE_THICKNESS, 1, path)?.map(|v| v[0]),
+            pixel_spacing: geometry(&o, tags::PIXEL_SPACING, 2, path)?.map(|v| [v[0], v[1]]),
+            frame_of_reference_uid: o
+                .element_opt(tags::FRAME_OF_REFERENCE_UID)
+                .map_err(|e| invalid(path, e))?
+                .map(|_| string(&o, tags::FRAME_OF_REFERENCE_UID, path))
+                .transpose()?,
+            patient_id: o
+                .element_opt(tags::PATIENT_ID)
+                .map_err(|e| invalid(path, e))?
+                .map(|_| string(&o, tags::PATIENT_ID, path))
+                .transpose()?,
+            rows: optional_int(&o, tags::ROWS, path)?,
+            columns: optional_int(&o, tags::COLUMNS, path)?,
+        })
+    } else {
+        None
+    };
     let key = OrderKey {
+        geometry: retained_geometry,
+        pixels: retained,
+        shape: (
+            int(&o, tags::ROWS, path)? as usize,
+            int(&o, tags::COLUMNS, path)? as usize,
+        ),
         ipp: geometry(&o, tags::IMAGE_POSITION_PATIENT, 3, path)?,
         iop: geometry(&o, tags::IMAGE_ORIENTATION_PATIENT, 6, path)?,
         number,
@@ -384,6 +492,20 @@ pub fn digest_instance_file(path: &Path) -> Result<(InstanceDigest, OrderKey), I
 /// Structure input is SERIES_CANON + NUL + study + NUL + series + NUL, then
 /// ordered SOP UID + NUL + pixel hex + metadata hex + newline for every instance.
 pub fn digest_series(dir: &Path) -> Result<SeriesDigest, IntegrityError> {
+    digest_series_impl(dir, false).map(|(d, _)| d)
+}
+/// Hash and retain single-frame pixels from one discovery, decoding and ordering pass.
+pub fn digest_series_with_pixels(
+    dir: &Path,
+) -> Result<(SeriesDigest, SeriesPixels), IntegrityError> {
+    let (digest, pixels) = digest_series_impl(dir, true)?;
+    let pixels = pixels.ok_or_else(|| invalid(dir, "missing retained pixels"))?;
+    Ok((digest, pixels))
+}
+fn digest_series_impl(
+    dir: &Path,
+    retain: bool,
+) -> Result<(SeriesDigest, Option<SeriesPixels>), IntegrityError> {
     let mut paths = Vec::new();
     for e in fs::read_dir(dir).map_err(|e| invalid(dir, e))? {
         let e = e.map_err(|e| invalid(dir, e))?;
@@ -400,7 +522,7 @@ pub fn digest_series(dir: &Path) -> Result<SeriesDigest, IntegrityError> {
     paths.sort();
     let mut entries = paths
         .iter()
-        .map(|p| digest_instance_file(p))
+        .map(|p| digest_instance_impl(p, retain))
         .collect::<Result<Vec<_>, _>>()?;
     if entries.is_empty() {
         return Err(IntegrityError::EmptySeries(dir.into()));
@@ -415,7 +537,9 @@ pub fn digest_series(dir: &Path) -> Result<SeriesDigest, IntegrityError> {
     });
     let first = entries[0].1.clone();
     for (a, k) in &entries {
-        if k.series != first.series {
+        if k.series != first.series
+            || (retain && (k.study != first.study || k.modality != first.modality))
+        {
             return Err(IntegrityError::MixedSeries(dir.join(&a.file_name)));
         }
     }
@@ -454,7 +578,15 @@ pub fn digest_series(dir: &Path) -> Result<SeriesDigest, IntegrityError> {
     h.update(&first.series);
     h.update([0]);
     let mut instances = Vec::new();
-    for (i, (mut a, _)) in entries.into_iter().enumerate() {
+    let mut slices = Vec::new();
+    let mut geometry = SeriesGeometry::default();
+    for (i, (mut a, k)) in entries.into_iter().enumerate() {
+        if let Some(g) = k.geometry {
+            geometry.instances.push(g);
+        }
+        if let Some(p) = k.pixels {
+            slices.push(p);
+        }
         a.position_index = u32::try_from(i).map_err(|e| invalid(dir, e))?;
         h.update(&a.object_ref);
         h.update([0]);
@@ -463,14 +595,26 @@ pub fn digest_series(dir: &Path) -> Result<SeriesDigest, IntegrityError> {
         h.update(b"\n");
         instances.push(a);
     }
-    Ok(SeriesDigest {
-        canon: CANON.into(),
-        modality: first.modality,
-        study_uid: first.study,
-        series_uid: first.series,
-        instances,
-        series_structure_sha256: hex::encode(h.finalize()),
-    })
+    let pixels = retain.then(|| SeriesPixels {
+        geometry,
+        rows: first.shape.0,
+        cols: first.shape.1,
+        slices,
+        modality: first.modality.clone(),
+        study_uid: first.study.clone(),
+        series_uid: first.series.clone(),
+    });
+    Ok((
+        SeriesDigest {
+            canon: CANON.into(),
+            modality: first.modality,
+            study_uid: first.study,
+            series_uid: first.series,
+            instances,
+            series_structure_sha256: hex::encode(h.finalize()),
+        },
+        pixels,
+    ))
 }
 #[cfg(test)]
 mod tests;

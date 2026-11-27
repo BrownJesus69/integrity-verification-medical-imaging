@@ -1,0 +1,13 @@
+version = "v1"
+out_dir = "derived/external/ctgan"
+mapping_csv = "derived/hash_index/ctgan_to_lidc_final.csv"
+min_label_agreement = 0.9
+hu_thresholds = [0, 10, 50]
+
+[labels]
+EXP1_blind = "raw/ct-gan/extracted/labels_exp1.csv"
+EXP2_open = "raw/ct-gan/extracted/labels_exp2.csv"
+
+[tolerance]
+inplane_voxels = 5
+slices = 2

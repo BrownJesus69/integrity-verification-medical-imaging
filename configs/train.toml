@@ -1,0 +1,107 @@
+seed = 2026112301
+cache_dir = "derived/cache"
+cache_backend = "delta"
+delta_dir = "derived/delta"
+experiments_dir = "experiments"
+checkpoints_dir = "checkpoints"
+allow_tf32 = false
+num_workers = 0
+
+[model]
+features = [16, 32, 64, 128, 256]
+norm = "batch"
+
+[loss]
+pixel_bce = 1.0
+pixel_dice = 1.0
+slice_weight = 1.0
+epsilon = 0.000001
+
+[optim]
+lr = 0.001
+weight_decay = 0.01
+iterations = 1000
+batch_size = 16
+
+[sampling]
+p_positive = 0.5
+ct_crop = 256
+
+[log]
+every = 10
+
+[runs.ct_2d]
+pipeline = "branch"
+modality = "ct"
+slab = 1
+
+[runs.ct_3]
+pipeline = "branch"
+modality = "ct"
+slab = 3
+
+[runs.ct_5]
+pipeline = "branch"
+modality = "ct"
+slab = 5
+
+[runs.mri_2d]
+pipeline = "branch"
+modality = "mri"
+slab = 1
+
+[runs.mri_3]
+pipeline = "branch"
+modality = "mri"
+slab = 3
+
+[runs.mri_5]
+pipeline = "branch"
+modality = "mri"
+slab = 5
+
+[runs.naive_2d]
+pipeline = "naive"
+modality = "both"
+slab = 1
+
+[runs.naive_5]
+pipeline = "naive"
+modality = "both"
+slab = 5
+
+[runs.ct_3_windows]
+pipeline = "branch"
+modality = "ct"
+slab = 3
+ct_input = "windows"
+
+[runs.ct_3_residual]
+pipeline = "branch"
+modality = "ct"
+slab = 3
+ct_input = "hu1000_residual"
+
+[runs.ct_3_posw]
+pipeline = "branch"
+modality = "ct"
+slab = 3
+pos_weight = 10.0
+
+[runs.ct_3_residual_posw]
+pipeline = "branch"
+modality = "ct"
+slab = 3
+ct_input = "hu1000_residual"
+pos_weight = 10.0
+
+# Training matrix (D-026: budgets frozen 2026-11-26/27 from the six-budget validation runs,
+# EXP-20261126-01). Seeds differ from the budget-run seed above.
+[matrix]
+runs = ["ct_2d", "ct_3", "ct_5", "mri_2d", "mri_3", "mri_5", "naive_2d", "naive_5"]
+seeds = [2026112701, 2026112702, 2026112703]
+
+[matrix.iterations]
+ct = 80000
+mri = 40000
+both = 80000

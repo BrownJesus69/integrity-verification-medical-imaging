@@ -91,3 +91,224 @@
 - **Verification against the pinned commit's full `list_repo_files`:** the first check found 27,285 files missing (SD-3.5-large gt from the interrupted first run, and `real/gt`, which the earlier pattern did not cover). These were fetched, and a re-check shows **130,449/130,449 brain-MRI files present, 0 missing**. 713 overlapping files were byte-identical to those already present.
 - **Counts:** 20,088 forgeries across 10 editors (1,967-2,032 each), each with bbox_mask/cot/explanation/triplet gt; 9,998 real images. `real/gt/explanation` has 10,000 files against 9,998 images (not investigated; text only, unused for scoring). 0 `.py` files fetched.
 - **Supersedes** the earlier "expected 8,104 brain-MRI forgery images" figure, which came from the truncated listing.
+
+## 2026-11-23: Phase 2b pilot generation, BraTS 2023 data, MSD split leakage fixed
+
+- **Pilot tampered set (pilot v1, 60 subjects × 12 families, 2 workers):** generation took 31 min and `--verify` (re-sample parameters from seeds, replay, compare every file hash) 63 min, both exit 0. 615/620 written, 32 GB (LIDC 28.2 GB, ~0.94 GB per subject; MSD 2.8 GB).
+  - **Skips:** 2 MSD `lesion_removal` (whole tumour above `max_region_voxels`, as configured) and 3 MSD `copy_move` (placement attempts exhausted).
+- **Copy-move sampler fix:** uniform corner sampling over the whole field of view rarely placed both patches inside a brain that fills a small part of the volume, which quietly biased the family toward large brains. The sampler now draws only from corners whose whole patch lies in anatomy, using an exact summed-volume table (`box_corners`, tested against brute force). After regenerating, all **560/560 non-copy-move recipes are byte-identical** to the first run (a second, independent determinism check), and copy-move wrote 60/60.
+- **Lesion-insertion QA:** in 8 random pilot CT scans, 100% of each insert's support lies inside the source lung mask; overlays confirm parenchymal placement.
+- **BraTS 2023 archives:** GLI validation (219 unlabelled, 199 subjects), MEN training (1,000 cases, 944 subject numbers) and GLI training (1,251 cases, 1,133 subjects; downloaded 2026-11-23) were verified and extracted. Details are in DATASET_REGISTRY.
+  - **Fastlane samples:** the 5 labelled "fastlane" cases are byte-identical to 5 GLI validation cases.
+- **BraTS GLI ↔ MSD (R-004):** 262 GLI training cases are exact MSD scans (r > 0.999, median tumour Dice 1.0), covering 378/484 MSD cases. There is a clean gap: no best match in (0.98, 0.999]. No validation case overlaps.
+- **MSD split leakage found and fixed (D-018):** the same analysis showed that MSD contains repeat scans of one patient (e.g. BRATS_208-216). These correlate at 0.98 <= r < 0.995, below the v1 near-duplicate threshold, and 48 such pairs crossed v1 splits.
+  - **Testing the linking rule against identities:** BraTS 2023 Local IDs showed that r alone is not specific (verified different-patient pairs at r 0.98), and that a looser adjacency rule was 0/13 correct.
+  - **New rule:** link when r >= 0.995, or r >= 0.98 corroborated by close case numbers or tumour overlap. Splits v2: MSD 309 groups (216/48/45); LIDC unchanged.
+  - **Pilot v2:** the cohort was redrawn (LIDC identical, MSD 28/30 new) and regenerated as tampered set `v2`.
+- **Pilot tampered set v2 (2 workers):** generation took 32 min and `--verify` 63 min, both exit 0. 616/620 written.
+  - **LIDC:** all 310 recipes' output hashes are byte-identical to v1 (only `config_sha256` differs), which is a third determinism check.
+  - **MSD:** 306 written. The 4 skips are all `lesion_removal` on test subjects (BRATS_132, 145, 320, 331), each with a whole tumour above `max_region_voxels`. Copy-move wrote 30/30.
+  - **Held-out eligibility:** with the 60,000-voxel cap, only 16/64 MSD test cases could ever receive `lesion_removal` (median whole tumour 94,222 voxels). Held-out MRI removal therefore covers small tumours only (R-018). The cap is unchanged; this is a decision for Phase 4.
+- **Test fix:** a config-error test edited the literal `version = "v1"`, so after the bump to v2 it quietly validated an unchanged config. It now matches any version and asserts that each edit target exists exactly once. Python 131 pass; Rust 78 pass / 2 ignored.
+- **Housekeeping:** the superseded tampered set v1 was deleted on instruction (E: 399 GB free).
+
+## 2026-11-23 (cont.): Phase 2c — trust-state simulation on the pilot (D-019)
+
+- **Implementation:** delegated and reviewed (`medtamper.trust_sim`, `scripts/simulate_trust_states.py`, `configs/trust_sim.toml`). All 616 written pilot samples were run through the release `medtamper-verify` under 11 scenarios: 6,776 verifier decisions in 26.8 min (3 workers).
+- **Result:** 6,776/6,776 decisions match the expectation table, and 6,776/6,776 labels agree with the Python mirror of the decision table.
+  - Observed states: Valid 1,292, Missing 1,232, UntrustedSigner 1,232, Replayed 624, Malformed 616, SignatureInvalid 616, ValidDerivation 612, ContentMismatch 552. Every expected state was observed.
+  - All 60 clean controls written by the tampering pipeline verify `verified` against a signature over the raw source.
+- **No false accepts outside the documented blind spot:** a tampered sample was accepted only in `signed_after_tamper` (556/556, by construction). Under the source signature, 556/556 tampered samples were rejected or quarantined. A tampered sample re-signed as a lossless derivation of its source was quarantined (`derivation_altered_content`) in 552/552 cases; the other 4 were `Replayed` (below).
+- **Cryptographic localization** (source-signed tampered samples with a content comparison): 552/552 exact against recipe ground truth.
+  - CT: per slice, with pixel precision and recall 1.0 in every family; deleted and duplicated slices are flagged as series-structure changes.
+  - MRI (NIfTI): per volume only.
+  - 9/9 orientation-flip metadata edits on CT also produce series-structure findings, because the verifier's geometric slice order changes. These are recorded separately.
+- **Correction (first full run, 8/6,776 disagreements):** 4 CT `identity` metadata edits (rewritten PatientID and Study/Series UIDs) verify as `Replayed`, not `ContentMismatch`. Subject binding is checked before content. The verifier was correct and the table was fixed (D-019). Consequence: identifier rewrites are quarantined, not rejected, and have no slice localization.
+- **Bug fixed:** non-strict `Path.resolve()` on a not-yet-created directory intermittently returned a `//?/`-prefixed path under concurrent creation, which made the containment check reject valid paths. The check now resolves only existing ancestors (regression tests added).
+- **Systems (E9 pilot figures):** verify wall time (process included) median 0.37 s / p95 0.63 s per CT series and 0.30 s / 0.35 s per MRI volume. Median manifest size is 57.6 KB for CT (one entry per slice) and 1.2 KB for MRI.
+- **Tests:** Python 201 pass, 1 skipped (the symlink-escape test needs a Windows privilege).
+
+## 2026-11-23 (cont.): Phase 3a — localizer bring-up (D-020, D-021, EXP-20261123-01)
+
+- **Environment (D-020):** torch 2.14.1+cu126 (explicit uv index), MONAI 1.6.2, onnx 1.23.2, onnxruntime 1.32.0 (CPU). The RTX 4080 Laptop GPU (12 GB, sm_89) is visible and supports bf16.
+  - An ONNX parity probe on a MONAI BasicUNet gave a maximum difference of 0.004 for CUDA torch with TF32 on vs onnxruntime, and 2.7e-6 for CPU torch vs onnxruntime. TF32 therefore stays off (`allow_tf32 = false`).
+  - The exporter needs `verbose=False` (or `-X utf8`) on this cp1252 console.
+- **Implementation (D-021):** delegated and reviewed. Covers the lossless hash-identified cache, CT/MRI/naive normalization, 1/3/5-slice slabs, a Bernoulli positive sampler, a 1.94M-parameter U-Net with a slice head, bf16 training, and per-family validation metrics. Review fixes:
+  - containment checks on not-yet-created roots;
+  - a subject-filtered build no longer drops other subjects from the manifest.
+- **Cache v2 (`derived/cache/v2`):** 450 train/val samples (LIDC 180/45, MSD 180/45; 9 families × 50), 75,433 slices, 1,464 positive, 62 GB.
+  - The first build with 3 workers ran out of memory: about 9 GB of commit memory was free alongside other applications. Rebuilt with 1 worker in 21.4 min.
+  - The manifest was written only at the end, so that crash lost all progress. The builder now persists `manifest.partial.json` after every sample and resumes after re-hashing, and `load_cache` refuses a cache while a partial file exists. The v2 manifest is unchanged and re-verifies (SHA-256 `2e6cbdfe…`).
+- **Pilot trainings:** 8 runs × 1,000 iterations, all exit 0, peak reserved VRAM 0.98–1.07 GiB, 5–12 min each, CPU-bound on data loading. Results and caveats are in EXPERIMENT_REGISTRY (EXP-20261123-01).
+  - **What worked:** 2.5D models localize the inter-slice families (duplicate/reorder/substitute: CT Dice 0.52–0.95, mri_3 0.81–0.86). 2D models localize none of them.
+  - **What didn't:** pixel-content families remain near zero Dice. Max-over-slices volume scoring is weak; in ct_2d all copies of a subject share the same untouched maximum slice, which gives AUROC exactly 0.5.
+  - **Status:** bring-up only, not hypothesis evidence.
+- **Reproducibility gap:** the runs recorded HEAD `0a61bb0` while the Phase 3a code was uncommitted. `summary.json` now records `git_dirty`.
+- **Tests:** Python 258 pass, 1 skipped; ruff and format clean.
+
+## 2026-11-23 (cont.): Phase 3b/3c — calibration, ONNX export, Rust inference (D-022, EXP-20261123-03)
+
+- **Parallel delegation:** two implementers worked at once with disjoint file scopes. 3b covered calibration, volume scoring, the abstention band, LOSO reporting and `calibration.json`. 3c covered ONNX export with parity, the Rust `ort` backend (dynamic load of the pinned wheel's onnxruntime 1.32.0 DLL, no build-time download) and Rust parsing of the calibration contract. Both were reviewed; the interface between them is the versioned `medtamper.calibration/1` JSON.
+- **Spec error caught in review:** the 3b plan expected a fitted temperature of T0 for logits z/T0. The correct value is 1/T0, and the implementer used it.
+- **Temperature scaling failed on real data (fixed):**
+  - Pilot validation slice prevalence is 1.7% (CT) and 2.3% (MRI), while training samples 50/50. Temperature scaling has no intercept and cannot correct the prior. Its LOSO slice NLL was 0.45–0.70, worse than a constant prevalence guess (0.085–0.115), and two fits hit the T = 20 bound.
+  - Platt scaling was added and made primary (config v2). Its LOSO NLL is ≤ the constant guess in 8/8 models and below isotonic in 8/8, and the intercepts (−3.4 to −4.4) match the validation log-odds.
+- **Boundary instability (fixed):** the first Rust↔Python calibration cross-check matched scores to 1e-6 but had state differences in 4/8 runs. The cause: thresholds equal to validation scores put those volumes on a boundary. Thresholds now sit at gap midpoints, which leaves the validation rates unchanged, and both sides use the same fp32 inputs and f64 arithmetic. Result: 450/450 states identical.
+- **Export and runtime parity:** 8/8 models pass, with PyTorch↔onnxruntime ≤ 2.9e-5 and Rust↔onnxruntime exactly 0. A negative control (wrong model) fails as expected.
+- **Not evidence:** volume AUROC is 0.50–0.71 and band rates rest on 5 clean volumes per modality.
+- **Tests:** Rust 85 pass / 4 ignored (the parity and cross-check tests need artifacts and were run on all 8 models); Python 318 pass / 1 skipped; fmt, clippy (`-D warnings`) and ruff clean.
+- **Process note:** a Python `write_text` on Windows briefly wrote EXPERIMENT_REGISTRY.md as cp1252 with CRLF line endings; it was repaired. Record edits now go through byte-level UTF-8 writes.
+- **5× training probe (EXP-20261123-02, ct_3 and mri_3 at 5,000 iterations, same seed):** both runs exited 0 at ≤ 1.04 GiB peak VRAM.
+  - **MRI improves broadly:** volume AUROC 0.65 → 0.78, pixel Dice 0.14 → 0.33; lesion insertion Dice 0.08 → 0.42 and slice duplication 0.05 → 0.31.
+  - **CT does not:** intensity, lesion insertion and noise stay at Dice 0, and copy-move improves to 0.24. The CT bottleneck is therefore not the iteration count alone.
+  - Input scaling, positive-pixel fraction and loss balance are untested candidates for Phase 4.
+  - The exact code is preserved as a hashed snapshot because the tree was uncommitted.
+
+## 2026-11-23 (cont.): Phase 3 item 8 — end-to-end smoke test (EXP-20261123-05), run in parallel with the CT ablation
+
+- **Implementation** (delegated, reviewed):
+  - `dicom-integrity` returns the canonical digest and the decoded stored pixels from one read; existing digests are unchanged;
+  - `inference::ct` reproduces the training CT transform (slope 1 / integer intercept, f32 clip, ÷ 1000, clamped slabs);
+  - `medtamper-verify analyze` checks model and calibration identity (ONNX hash against `export.json`, `run_id`, model triple) and counts 26-connected regions;
+  - `verify` accepts a bound `--analysis` or runs the model inline;
+  - the decision table is untouched.
+- **Result:** 60 held-out pilot CT series × 3 trust scenarios. All 14 check types pass (180/180 decisions match the decision table and its invariants), Rust equals Python exactly on 12 series, and a mismatched analysis is refused.
+  - Latency: `analyze` takes a median of 19 s per series (0.11 s/slice, 4 threads, shared CPU) at a peak RSS of about 2.5 GB; `verify` takes 0.56 s.
+  - No accuracy is reported on these test subjects.
+- **New risk R-019:** precomputed analyses are unsigned. The decision table bounds the impact to removing an advisory.
+- **Process failure and fix:** to speed up the CT ablation I set `num_workers = 2`. With concurrent test and build jobs, the spawned workers exhausted commit memory: 3 runs died and 2 tests failed (one because a test edits the literal `num_workers = 0`).
+  - Reverted to 0 and relaunched (attempt 2). The failed partial runs are kept and labelled in EXPERIMENT_REGISTRY.
+  - Lesson: on this machine, parallel data loading needs headroom that concurrent jobs do not leave.
+- **CT edit magnitudes (diagnostic for EXP-20261123-04, 20 LIDC train subjects, medians within mask):**
+  - noise 6.5 HU against 69 HU local texture std;
+  - intensity 15.5 against 140;
+  - lesion insertion 617 HU but 0.24% of a 256² crop (and nodule-like);
+  - copy-move 536.
+  - The noise and intensity edits sit well below the natural texture, which motivates the residual channel.
+
+## 2026-11-23 (cont.): Phase 4 planning and first implementation wave
+
+- **Hypotheses made explicit:** H1–H6 were referenced by ID but never written in the project files. They are now quoted verbatim from the project command in MASTER_PLAN, with operational tests in `plans/phase4-plan.md`. H1's false-authenticity rate is 0 by construction (D-002); its empirical content is the binary detector's error and review-queue quality.
+- **Decisions (project lead):**
+  - delta cache with all families (D-024, closes R-017);
+  - keep the R-018 cap with size-stratified reporting;
+  - MedForge via the naive 2D model only;
+  - consistency checks feed the forensic state (D-023).
+- **Wave 1, three parallel implementers on disjoint files, all reviewed:**
+  - **P1 delta cache:** `medtamper.delta`; a pure `make_sample` split from the writer with byte-identical recipes; ~2 KB per synthetic delta. The CT orientation metadata edit re-sorts slices and needs a full override, which is stored exactly. Full-cohort LIDC series choice: gap-free first, then most slices, then UID, the same order as the pilot (8/1,010 patients have several series; 2 patients have gaps in all of theirs). All 1,018 LIDC series satisfy the lossless rescale contract.
+  - **P2 statistics:** patient-cluster bootstrap and paired bootstrap; AP; risk at coverage; the binary detector (Youden / FPR); false-authenticity counting; 26-connected lesion detection, FROC interpolation and HD95; results writers. Note: bootstrap copies the frame per resample, so aggregate to patients before bootstrapping slice-level data.
+  - **P3 consistency checks (D-023):** Rust `check` command; `analysis/2` with `model_state` + consistency report; `verify` recomputes the report from its own read and requires equality. Hard findings raise the state to `Suspicious` and keep the model score. Tolerances are provisional until the train/val study.
+- **Expected coverage of the consistency checks:** the tamper code keeps the original IPPs on slice operations. Deletions leave a position gap and duplications a duplicate position and InstanceNumber, so the checks should catch both. Reorder and substitute leave no geometric trace, and NIfTI has no per-slice geometry.
+- **Memory discipline:** commit memory is the binding limit (as low as 3.4 GB free during this wave).
+  - The ablation run `ct_3_residual_posw` crashed inside torch under memory pressure and was rerun alone.
+  - New work is launched only when headroom allows, with test runs limited to focused files and single-threaded BLAS.
+
+## 2026-11-23 (cont.): Phase 4 wave 2 — CT gate, delta acceptance, consistency tolerances, delta-backed training
+
+- **CT input gate (D-025):** all four variants failed the pre-registered rule. Noise and intensity stay at Dice 0 in every configuration, and copy-move Dice drops with residual or weighting. Phase 4 keeps `hu1000`. This is a negative result, recorded in EXP-20261123-04.
+- **Delta cache acceptance (D-024):** on the 60 pilot subjects, recipes are byte-identical (616/616) and reconstructions bit-identical to the verified legacy cache (450/450). The full-cohort build started (2 workers, ~16 h).
+  - **Profile (one LIDC subject, ~109 s):** writing and hashing the tampered DICOM (needed for recipe output hashes) 28 s; anatomy masks recomputed per family 25 s; lesion-placement distance transforms 12 s; delta encode/verify/hash ~35 s.
+  - Caching anatomy and copy-free hashing could save ~35%. That was not done, to avoid re-running acceptance; 2 workers give ~2×.
+- **Consistency tolerances frozen on train/val (D-023 amendment):**
+  - clean raw LIDC hard-fire rate 0.81% (7/865, all genuine source irregularities);
+  - `slice_delete` and `slice_duplicate` detected 25/25 each;
+  - every other family 0/25.
+  - A study-script bug (MSD samples addressed as DICOM folders) was fixed and covered by a test.
+- **P4 delivered and reviewed:**
+  - `data/sources.py` (legacy and delta volume sources with windowed reads) and `load_delta_cache` (train/val only, no held-out, no metadata);
+  - crop-first CT batches, bit-identical, 2.01× faster on synthetic data, including the residual halo at image borders;
+  - learning-curve evaluation on a seeded fixed val subset with RNG isolation;
+  - `bench_loader.py`.
+  - Full suite 520 passed / 2 skipped.
+
+## 2026-11-24: delta build stall, diagnosis and fix
+
+- **Symptom:** the full-cohort build stopped logging at 00:19 after LIDC-IDRI-0065, but both workers stayed busy. No Windows crash event for the build's processes; the low-memory events are from the earlier ablation runs.
+- **Cause:**
+  - The builder consumed results in submission order. When the worker task for LIDC-IDRI-0066 raised, `future.result()` left the loop, and the `ProcessPoolExecutor` context exit then waited for every remaining subject without recording any of them or logging the error.
+  - LIDC-IDRI-0066 is the largest series (733 × 512 × 512; median 141 slices). Rebuilt alone with 1 worker, it verifies cleanly in 541 s, so the failure was transient, most likely memory exhaustion with ~6 GB of commit memory free.
+  - About 4 h of worker output (subjects 0067–0291) was never recorded and is rebuilt on the restart.
+- **Fix (`delta/build.py`):**
+  - results are recorded as each subject completes (`as_completed`), and each failure is logged at once with its traceback;
+  - the build continues and raises `DeltaError` at the end, naming the failed subjects; verified subjects stay checkpointed.
+  - New test: `test_failed_subject_does_not_block_others`. Delta tests: 51 passed.
+- **Restart:** 2026-11-24 04:27, 2 workers, with an automatic 1-worker retry pass for any failed subject. It resumed with all 124 recorded subjects re-verified and reused.
+- **Unrelated:** a separate Windows service on this machine (`TradingLiveRefresh`, from `E:\trading`) exits and restarts about every 37 min. It is not part of this project.
+
+## 2026-11-24: Phase 4 wave 3 (built while the delta build runs)
+- **4e predictor** (`plans/phase4e-predict.md`).
+  - Writes per-slice raw logits and per-sample 3D Dice/IoU, HD95 (single-component GT, pre-specified families) and region counts on a fixed threshold grid, plus packed 0.5 masks. Later tables can then be computed without touching the test set again.
+  - Test discipline: calibration must exist first, every access is logged, and completed test outputs are never rerun.
+  - Reviewer fix: the configured `experiments_dir` replaces a hard-coded path.
+- **4f E9 tool** (`plans/phase4f-e9-bench.md`): `medtamper-bench hash|series|inference`. BLAKE3 is a benchmark-only dependency; manifests stay SHA-256. Timings wait for an idle machine.
+- **4g matrix driver** (`plans/phase4g-matrix.md`): `[matrix]` config support, seed override, per-run `code_state.json`/`code_snapshot/`, `scripts/run_matrix.py`.
+  - Reviewer fixes: a manifest-only cache identity for `--status`, and `--retry-failed`.
+- **Full suite after all three:** 603 passed / 1 skipped.
+- **Open for the project lead:** the naive model's iteration budget when the budgets are frozen.
+  - The larger per-modality budget, or the sum (equal total compute to the two branch models).
+
+## 2026-11-25: full-cohort delta cache complete
+- **Build:** finished 08:36. The first pass exited 0 after 28.1 h, roughly 75% over the ~16 h estimate (MSD went at ~144 subjects/h, the LIDC CT subjects far slower). No subject failed, so the retry pass was not needed.
+- **Totals:** 1,494 subjects, 15,301 samples, 230.1 GB.
+- **73 skips, all rule-based:**
+  - 46 MSD `lesion_removal` above `max_region_voxels`, leaving 18/64 MSD test subjects for held-out removal (R-018);
+  - 24 LIDC `lesion_removal` with no nodule clusters;
+  - 3 LIDC `lesion_insertion` with no valid centre.
+- **Checks:**
+  - pilot cross-check on the full cache: 616/616 recipes and 450/450 reconstructions bit-exact;
+  - stratified spot check: 75 samples, every hash verified, 0 failures.
+- **Next:** loader benchmark on real data, then the per-modality learning curves.
+
+## 2026-11-25 (cont.): Phase 4 wave 4 (parallel to the budget runs)
+- **Loader benchmark on real data** (`plans/phase4d-delta-training.md`):
+  - CT delta with crop-first: 0.18 s/batch, 1.44× faster than without crop-first (the target was 2×);
+  - legacy pilot cache: 0.12 s/batch;
+  - MRI/naive delta: 3.7–4.9 s/batch cold, from the one-time per-sample normalization statistics, cached afterwards;
+  - all batches bit-identical to the legacy path.
+- **D-026:** budgets come from separate full-schedule runs (cosine annealing makes mid-run checkpoints under-annealed). The runs started 13:20; `configs/train.toml` now uses `cache_backend = "delta"`. Tests that build legacy fixtures set the legacy backend explicitly (7 test-only edits).
+- **4h evaluation driver** (`plans/phase4h-evaluate.md`): E3/E4/E5/E7 tables with patient-cluster bootstrap, joint paired bootstrap across seeds, and stratified-only MSD removal. Open follow-up: parallelize over measures (~2 days single-process at test scale).
+- **4i CT-GAN** (`plans/phase4i-ctgan.md`, D-027):
+  - voxel ground truth by exact difference from the matched LIDC source;
+  - CT-GAN rewrites a whole 64³ cube, so the masks are graded |Δ| > 0/10/50 HU;
+  - 68 tampered and 30 control scans; labels agree 108/108 and 56/56;
+  - external cache 17 GB.
+- **4j full trust simulation** (`plans/phase4j-trust-full.md`): streams one test subject at a time (regenerate, verify, simulate, delete); the real run started.
+
+## 2026-11-25 (cont.): full-cohort trust simulation on the test split (E1)
+
+- Run: `scripts/simulate_trust_full.py` (`configs/trust_sim_full.toml` v2), streaming one subject at a time; output `E:/MedicalTamperData/derived/trust_sim/v2/`, log `E:/MedicalTamperData/logs/trust_sim_full_v2.log`.
+- **Result (exit 0, 9.4 h wall time while sharing the machine with GPU training):**
+  - 2,533 test samples (217 subjects: 153 LIDC, 64 MSD; exactly the delta manifest's test split, held-out and `metadata` families included) × 11 scenarios = 27,863 verifier decisions.
+  - 27,863/27,863 match the expectation table, and 27,863/27,863 labels agree with the Python mirror of the decision table. 0 mismatching rows.
+  - Every regenerated sample matched its manifest recipe hash and read-back image digest before use; no staging was left behind.
+  - Observed states: Valid 5,283, Missing 5,066, UntrustedSigner 5,066, Replayed 2,589, Malformed 2,533, SignatureInvalid 2,533, ValidDerivation 2,505, ContentMismatch 2,288. `Missing` appears only in the two stripped scenarios, as `unverified_not_analyzed` (ReviewRequired) or `missing_provenance_policy_violation`, never as tampered or authentic.
+  - **No false accepts outside the documented blind spot:** a tampered sample was accepted only in `signed_after_tamper` (2,316/2,316, by construction). Under the source signature, 2,288 tampered samples were rejected (`integrity_violation`) and 28 quarantined as `Replayed`. The 28 are CT `identity` metadata edits, which change the subject binding (D-019, as in the pilot).
+  - Clean controls: 217/217 verified under the source signature and as a lossless derivation.
+  - **Cryptographic localization:** 2,288/2,288 exact against recipe ground truth (LIDC 1,630 per instance, MSD 658 per volume).
+  - Verifier wall time (process included, under load, so not an E9 figure): median 0.83 s / p95 2.80 s per CT series, 0.36 s / 1.45 s per MRI volume. Median manifest size is 73.2 KB for CT and 1.2 KB for MRI.
+- Input hashes in `summary.json`: delta manifest `dbdadfc7…`, verifier binary `ac9fae10…`. Code identity: uncommitted tree on HEAD `0a61bb0`.
+
+## 2026-11-26: per-modality iteration budgets (D-026, EXP-20261126-01)
+
+- Runs (seed 2026112301, delta backend, full validation split, last-iteration weights): CT `20261125-132543`, `-160056`, `-185410`, `-221725`, `20261126-022719`; MRI `20261125-144823`, `-173002`, `-203405`, `20261126-001006`, `-045304` (all `*_3`). All exit 0; peak reserved VRAM 1.00 GiB (CT) and 1.04 GiB (MRI).
+
+| Budget | CT slice AUROC | CT volume AUROC | CT pixel Dice | MRI slice AUROC | MRI volume AUROC | MRI pixel Dice |
+|---|---|---|---|---|---|---|
+| 2,500 | 0.687 | 0.634 | 0.138 | 0.764 | 0.717 | 0.148 |
+| 5,000 | 0.698 | 0.656 | 0.151 | 0.894 | 0.824 | 0.457 |
+| 10,000 | 0.715 | 0.666 | 0.142 | 0.905 | 0.835 | 0.510 |
+| 20,000 | 0.817 | 0.728 | 0.395 | 0.926 | 0.871 | 0.557 |
+| 40,000 | 0.843 | 0.744 | 0.362 | **0.9414** | 0.879 | 0.600 |
+| 80,000 | **0.855** | 0.784 | 0.356 | 0.9409 | 0.896 | 0.658 |
+
+- **Criterion (smallest B with slice AUROC ≥ 0.99 × best):** CT best 0.843 → threshold 0.834 → **40,000**; MRI best 0.941 → threshold 0.932 → **40,000**.
+- **The rule selects the top of the grid for both modalities, so the curves have not saturated.** From 20k to 40k, CT slice AUROC rose 0.026 and MRI 0.015. The largest per-family gains were copy-move (CT 0.787 → 0.849, MRI 0.881 → 0.944) and CT lesion insertion (0.919 → 0.952). CT noise (0.58–0.60) and intensity (0.59–0.66) stay close to chance at every budget.
+- Validation loss is not logged by the trainer (`metrics.jsonl` holds training losses only), so it cannot be reported alongside as D-026 intended.
+- Wall time per run (training plus full validation): CT 82–145 min, MRI 72–214 min (40k: CT 2.4 h, MRI 3.6 h).
+- **80,000 extension (2026-11-26/27, D-026 amendment):** CT `20261126-195313-ct_3` (3.5 h), MRI `20261126-232119-mri_3` (6.2 h); both exit 0, same VRAM peaks.
+  - CT 40k → 80k per-family slice AUROC: copy-move 0.849 → 0.882, slice delete 0.948 → 0.982, lesion insertion 0.952 → 0.961; noise 0.599 → 0.609 and intensity 0.660 → 0.669 stay near chance.
+  - MRI 40k → 80k: slice AUROC 0.9414 → 0.9409 (flat); volume AUROC 0.879 → 0.896 and pixel Dice 0.600 → 0.658 rose, but D-026 lets only slice AUROC decide.
+- **Criterion over six budgets:** CT best 0.855 (80k), threshold 0.847, 40k (0.843) misses → **CT 80,000**. MRI best 0.9414 (40k), threshold 0.932, 20k (0.926) misses → **MRI 40,000**. Naive (`both`) = the larger per-modality budget → **80,000**.
+- **CT is again at the top of the grid** (+0.012 from 40k to 80k, against +0.026 from 20k to 40k). Further CT gains from training length alone are possible but shrinking; this is reported as a limitation, and the grid is not extended again.
+- **Frozen:** `configs/train.toml` `[matrix]`: 8 configurations × seeds 2026112701/02/03 (distinct from the budget-run seed), iterations ct 80,000, mri 40,000, both 80,000. `run_matrix.py --status` lists 24 pending jobs.
+- Test fix: the evaluation and matrix tests appended their own `[matrix]` to a copy of the shipped `train.toml`; they now strip the shipped table first (`_without_matrix`).

@@ -1,3 +1,6 @@
-"""Controlled tampering experiments will live here, retaining explicit transformation records for
-evaluation without treating transformed anatomy as repaired content.
-"""
+"""Controlled transformations, exact voxel masks, and reproducible recipes."""
+
+from medtamper.tamper.recipes import regenerate
+from medtamper.tamper.types import FamilyResult, Skip, TamperError, Volume
+
+__all__ = ["FamilyResult", "Skip", "TamperError", "Volume", "regenerate"]
