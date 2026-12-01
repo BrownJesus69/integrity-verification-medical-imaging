@@ -19,6 +19,7 @@ from typing import Any
 import pandas as pd
 
 from medtamper.calibration import CalibrationError
+from medtamper.calibration.pixel import artifact_path
 from medtamper.config import (
     ConfigError,
     calibration_config,
@@ -41,25 +42,24 @@ def _read(path: Path) -> dict[str, Any]:
     return document
 
 
-def load_matrix(
-    root: Path,
-    training: dict[str, Any],
-    prediction: dict[str, Any],
-    calibration: dict[str, Any],
-    split: str,
-) -> tuple[dict[tuple[str, int], Predictions], dict[str, str]]:
-    """Resolve every completed job, then verify all hashes before reading any table."""
+def completed_runs(
+    root: Path, training: dict[str, Any], names: list[str] | None = None
+) -> tuple[dict[tuple[str, int], tuple[Path, dict[str, Any], Path]], list[str]]:
+    """Match each matrix job to exactly one completed run directory and checkpoint."""
     matrix = training.get("matrix")
     if not matrix or len(matrix["seeds"]) < 3:
         raise EvaluationError("Require a frozen [matrix] with at least three seeds")
+    selected = matrix["runs"] if names is None else names
+    if not set(selected) <= set(matrix["runs"]):
+        raise EvaluationError("Requested runs are not matrix runs")
     experiment = safe_path(root, training["experiments_dir"])
     attempts = []
     if experiment.exists():
         for directory in sorted(experiment.iterdir()):
             if directory.is_dir() and (directory / "config.json").is_file():
                 attempts.append((directory, _read(directory / "config.json")))
-    missing, inputs, resolved_jobs = [], {}, []
-    for name in matrix["runs"]:
+    missing, found = [], {}
+    for name in selected:
         for seed in matrix["seeds"]:
             job = f"{name} seed={seed}"
             matches = []
@@ -81,31 +81,52 @@ def load_matrix(
             if len(matches) != 1:
                 missing.append(f"{job}: expected one completed run, found {len(matches)}")
                 continue
-            directory, run_cfg, checkpoint = matches[0]
-            run_id = directory.name
+            directory, run_cfg, _ = matches[0]
             if (
-                run_cfg.get("run_id") != run_id
-                or _read(directory / "summary.json").get("run_id") != run_id
+                run_cfg.get("run_id") != directory.name
+                or _read(directory / "summary.json").get("run_id") != directory.name
             ):
                 raise EvaluationError(f"Completed run identity mismatch: {job}")
-            pred = safe_path(
-                root, f"{prediction['output_dir']}/{prediction['version']}/{split}/{run_id}"
-            )
-            cal = safe_path(experiment, f"calibration/{calibration['version']}/{run_id}")
-            required = [
-                directory / "config.json",
-                directory / "summary.json",
-                checkpoint,
-                pred / "manifest.json",
-                cal / "calibration.json",
-                cal / "report.json",
-                *(pred / f"{table}.parquet" for table in ("slices", "samples", "regions")),
-            ]
-            absent = [p.name for p in required if not p.is_file()]
-            if absent:
-                missing.append(f"{job}: missing {', '.join(absent)}")
-                continue
-            resolved_jobs.append(((name, seed), run_id, run_cfg, pred, cal, required))
+            found[name, seed] = matches[0]
+    return found, missing
+
+
+def load_matrix(
+    root: Path,
+    training: dict[str, Any],
+    prediction: dict[str, Any],
+    calibration: dict[str, Any],
+    split: str,
+    names: list[str] | None = None,
+) -> tuple[dict[tuple[str, int], Predictions], dict[str, str]]:
+    """Resolve every completed job, then verify all hashes before reading any table."""
+    found, missing = completed_runs(root, training, names)
+    experiment = safe_path(root, training["experiments_dir"])
+    inputs, resolved_jobs = {}, []
+    for (name, seed), (directory, run_cfg, checkpoint) in found.items():
+        job = f"{name} seed={seed}"
+        run_id = directory.name
+        pred = safe_path(
+            root, f"{prediction['output_dir']}/{prediction['version']}/{split}/{run_id}"
+        )
+        cal = safe_path(experiment, f"calibration/{calibration['version']}/{run_id}")
+        required = [
+            directory / "config.json",
+            directory / "summary.json",
+            checkpoint,
+            pred / "manifest.json",
+            cal / "calibration.json",
+            cal / "report.json",
+            *(pred / f"{table}.parquet" for table in ("slices", "samples", "regions")),
+        ]
+        if split == "test":
+            # D-028: test masks use the run's frozen validation-chosen threshold.
+            required.append(artifact_path(root, run_id, prediction, training["experiments_dir"]))
+        absent = [p.name for p in required if not p.is_file()]
+        if absent:
+            missing.append(f"{job}: missing {', '.join(absent)}")
+            continue
+        resolved_jobs.append(((name, seed), run_id, run_cfg, pred, cal, required))
     if missing:
         raise EvaluationError("Incomplete matrix:\n" + "\n".join(missing))
     verified = []
@@ -131,6 +152,9 @@ def load_matrix(
             or report.get("fitted", {}).get("platt", {}).get("band") != artifact.get("band")
         ):
             raise EvaluationError(f"Prediction/calibration identity mismatch: {job}")
+        expected = sha256(required[-1]) if split == "test" else None
+        if manifest.get("pixel_threshold_sha256") != expected:
+            raise EvaluationError(f"Pixel threshold artifact mismatch: {job}")
         for table in ("slices", "samples", "regions"):
             if sha256(pred / f"{table}.parquet") != manifest.get("table_sha256", {}).get(table):
                 raise EvaluationError(f"Table hash mismatch: {job} {table}")
@@ -182,6 +206,7 @@ def evaluate_matrix(repo: Path, root: Path, *, split: str | None = None, workers
         "python/src/medtamper/config.py",
         "python/src/medtamper/calibration/run.py",
         "python/src/medtamper/calibration/fit.py",
+        "python/src/medtamper/calibration/pixel.py",
     ):
         path = repo / relative
         if path.is_file():

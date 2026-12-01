@@ -1,0 +1,12 @@
+# External E8 MRI evaluation on MedForge-90K brain MRI (evaluation only, never training).
+# DECISIONS: only the single-channel naive 2D model is evaluated; the 4-sequence MRI branch
+# cannot ingest 2D single-channel JPEG, and that limitation is reported with the results.
+version = "v1"
+raw_dir = "raw/medforge90k"
+revision = "7bbf54f870584b37d6594593da76b2fc78fe4c5b"
+mapping = "dataset_mapping.json"
+mapping_sha256 = "e2960916e1618f6f72d5ecc8064393993eb62ab80f1aef7154e6f24b364a3cf2"
+dataset = "brain-mri"
+out_dir = "derived/external/medforge"
+expected_real = 9998
+expected_fake = 20088

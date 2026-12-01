@@ -16,7 +16,7 @@
 //!   hashes.
 //!
 //! Only NIfTI-1 single-file images (`n+1`) with scalar integer or real datatypes are
-//! supported; everything else fails closed. Volumes are streamed, never fully loaded.
+//! supported; everything else fails closed. Hashing streams volumes; MRI decoding loads voxels.
 use crate::{InstanceDigest, IntegrityError};
 use flate2::read::MultiGzDecoder;
 use serde::{Deserialize, Serialize};
@@ -399,6 +399,132 @@ fn file_name(p: &Path) -> Result<&str, IntegrityError> {
     p.file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| invalid(p, "file name is not UTF-8"))
+}
+
+/// Failures decoding an MSD-style four-sequence MRI volume.
+#[derive(Debug, thiserror::Error)]
+pub enum MriDecodeError {
+    /// Invalid NIfTI header, stream, or encoding.
+    #[error(transparent)]
+    Integrity(#[from] IntegrityError),
+    /// Only four-dimensional images with four sequences are supported.
+    #[error("MRI requires positive (x,y,z,4) NIfTI dimensions")]
+    Dimensions,
+    /// Unsupported scalar representation or inconsistent bit width.
+    #[error("unsupported MRI datatype/bitpix: {0}/{1}")]
+    Datatype(i16, i16),
+    /// Intensity scaling would differ from the unscaled training input.
+    #[error("MRI requires unscaled NIfTI voxels")]
+    Scaling,
+    /// A decoded voxel is not representable as finite float32.
+    #[error("MRI contains nonfinite or out-of-range voxels")]
+    NonFinite,
+    /// Dimensions exceed addressable/available memory or the 128 Mi-element limit.
+    #[error("MRI volume allocation overflow or failure")]
+    Allocation,
+}
+
+/// Decoded MRI in the cache's z,c,y,x order, without affine reorientation or flips.
+#[derive(Debug)]
+pub struct MriVolume {
+    /// Dimensions z,c,y,x; c is always four.
+    pub shape: [usize; 4],
+    /// Contiguous finite float32 intensities; input files are never modified.
+    pub voxels: Vec<f32>,
+}
+
+/// Decode unscaled scalar integer/float NIfTI-1 (plain or gzip), exactly four sequences.
+///
+/// Like the Python cache, this transposes x,y,z,c to z,c,y,x without using the affine
+/// to flip axes. Integer inputs are converted to float32 before preprocessing.
+/// At most 128 Mi elements (512 MiB decoded) are accepted, bounding allocations from
+/// malformed headers while accommodating MSD Task01's 240x240x155x4 volumes.
+pub fn decode_mri(path: &Path) -> Result<MriVolume, MriDecodeError> {
+    let mut stream = BufReader::new(open_stream(path)?);
+    let mut raw = [0; HEADER_LEN];
+    if read_full(&mut stream, &mut raw).map_err(|e| invalid(path, e))? != HEADER_LEN {
+        return Err(invalid(path, "truncated NIfTI header").into());
+    }
+    let h = parse_header(&raw, path)?;
+    if h.dim[0] != 4 || h.dim[4] != 4 || h.dim[1..4].iter().any(|d| *d <= 0) {
+        return Err(MriDecodeError::Dimensions);
+    }
+    let size = element_size(h.datatype)
+        .filter(|s| h.bitpix as usize == s * 8)
+        .ok_or(MriDecodeError::Datatype(h.datatype, h.bitpix))?;
+    if !(h.scl_slope.is_nan() || [0.0, 1.0].contains(&h.scl_slope))
+        || !(h.scl_inter.is_nan() || h.scl_inter == 0.0)
+    {
+        return Err(MriDecodeError::Scaling);
+    }
+    if !h.vox_offset.is_finite() || h.vox_offset.fract() != 0.0 || h.vox_offset < 352.0 {
+        return Err(invalid(path, "vox_offset must be an integer >= 352").into());
+    }
+    let skip = h.vox_offset as u64 - HEADER_LEN as u64;
+    let copied = std::io::copy(&mut stream.by_ref().take(skip), &mut std::io::sink())
+        .map_err(|e| invalid(path, e))?;
+    if copied != skip {
+        return Err(IntegrityError::MalformedVoxelData(path.into()).into());
+    }
+    let (x, y, z) = (h.dim[1] as usize, h.dim[2] as usize, h.dim[3] as usize);
+    let count = x
+        .checked_mul(y)
+        .and_then(|v| v.checked_mul(z))
+        .and_then(|v| v.checked_mul(4))
+        .ok_or(MriDecodeError::Allocation)?;
+    if count > 128 * 1024 * 1024 {
+        return Err(MriDecodeError::Allocation);
+    }
+    let mut voxels = Vec::new();
+    voxels
+        .try_reserve_exact(count)
+        .map_err(|_| MriDecodeError::Allocation)?;
+    voxels.resize(count, 0.0);
+    // NIfTI stores x fastest, followed by y,z,c. Transpose while reading.
+    for c in 0..4 {
+        for iz in 0..z {
+            for iy in 0..y {
+                for ix in 0..x {
+                    let mut b = [0; 8];
+                    if read_full(&mut stream, &mut b[..size]).map_err(|e| invalid(path, e))? != size
+                    {
+                        return Err(IntegrityError::MalformedVoxelData(path.into()).into());
+                    }
+                    if h.big_endian {
+                        b[..size].reverse();
+                    }
+                    let b2 = [b[0], b[1]];
+                    let b4 = [b[0], b[1], b[2], b[3]];
+                    let value = match h.datatype {
+                        2 => b[0] as f32,
+                        256 => (b[0] as i8) as f32,
+                        4 => i16::from_le_bytes(b2) as f32,
+                        512 => u16::from_le_bytes(b2) as f32,
+                        8 => i32::from_le_bytes(b4) as f32,
+                        768 => u32::from_le_bytes(b4) as f32,
+                        16 => f32::from_le_bytes(b4),
+                        64 => f64::from_le_bytes(b) as f32,
+                        1024 => i64::from_le_bytes(b) as f32,
+                        1280 => u64::from_le_bytes(b) as f32,
+                        _ => return Err(MriDecodeError::Datatype(h.datatype, h.bitpix)),
+                    };
+                    if !value.is_finite() {
+                        return Err(MriDecodeError::NonFinite);
+                    }
+                    voxels[((iz * 4 + c) * y + iy) * x + ix] = value;
+                }
+            }
+        }
+    }
+    // Finish the gzip stream too, so a missing/corrupt checksum cannot be ignored.
+    let mut tail = [0; 1];
+    if stream.read(&mut tail).map_err(|e| invalid(path, e))? != 0 {
+        return Err(invalid(path, "unexpected trailing MRI voxel data").into());
+    }
+    Ok(MriVolume {
+        shape: [z, 4, y, x],
+        voxels,
+    })
 }
 
 #[cfg(test)]

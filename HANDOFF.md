@@ -1,9 +1,9 @@
 # Handoff
 
-_Session end: 2026-11-23 · branch `main`_
+_Session end: 2026-12-01 · branch `main`_
 
 ## Objective
-Build and evaluate a provenance-aware trust architecture for CT/MRI tamper localization. Done so far: Phases 0, 1 (DICOM), 1b (NIfTI), 2 (metadata/splits, controlled tampering, trust-state simulation) and 3a-3c (localizers, calibration, ONNX/Rust inference). Next: the Phase 3 end-to-end smoke test.
+Build and evaluate a provenance-aware trust architecture for CT/MRI tamper localization. Done so far: Phases 0–3, the Phase 4 tooling and the 24-run training matrix (EXP-20261127-01, commit `95a3de9`). Post-matrix evaluation fixes (D-028) and seed ensembles / MRI fusion (D-029) are pre-registered. Next: the project lead commits the working tree; then calibrate the 24 runs, freeze the fusion rules and run the ensemble validation dry run. The validation threshold pass, test scoring, longer CT training and the CT slab noise/intensity study run together later, on the project lead's word. Run order: `plans/phase4m-post-matrix-fixes.md`.
 
 ## Read first
 `PROJECT_STATE.md` → `MASTER_PLAN.md` → `docs/architecture.md` → `DECISIONS.md` (D-017 tampering, D-018 MSD patient grouping, D-019 trust simulation, D-020 ML environment, D-021 localizer design, D-022 calibration and Rust inference contract) → `EXPERIMENT_REGISTRY.md` (EXP-20261123-01…03) → `RISKS.md` → `DATASET_REGISTRY.md`

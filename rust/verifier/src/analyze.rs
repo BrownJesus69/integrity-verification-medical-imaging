@@ -1,8 +1,8 @@
-//! Digest-bound statistical CT analysis. MRI end-to-end analysis is unsupported.
+//! Digest-bound statistical CT and four-sequence NIfTI MRI analysis.
 use clap::Args;
 use dicom_integrity::{consistency::BoundReport, ContentDigest, SeriesPixels};
 use inference::{
-    calibration::Calibration, ct, ort_backend::OrtLocalizer, sigmoid, LocalizationModel,
+    calibration::Calibration, ct, mri, ort_backend::OrtLocalizer, sigmoid, LocalizationModel,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,10 +13,10 @@ use std::{
 };
 use trust_policy::ForensicState;
 
-pub(crate) const INTERPRETATION: &str = "Series consistency is statistical/heuristic evidence, never proof. Image content is never modified. The analysis is statistical suspicion, never proof. Pixel probabilities are uncalibrated. MRI end-to-end analysis is unsupported.";
+pub(crate) const INTERPRETATION: &str = "Series consistency is statistical/heuristic evidence, never proof. Image content is never modified. The analysis is statistical suspicion, never proof. Pixel probabilities are uncalibrated. MRI analysis supports only MSD-style four-sequence NIfTI volumes. Missing provenance remains a separate state.";
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AnalysisError {
-    #[error("unsupported for DICOM analysis: require branch CT single-frame input; MRI end to end is out of scope")]
+    #[error("unsupported for DICOM analysis or NIfTI analysis: require branch CT single-frame HU/1000 input or branch MRI MSD-style four-sequence NIfTI input")]
     Unsupported,
     #[error("analysis contract: {0}")]
     Contract(String),
@@ -26,6 +26,12 @@ pub(crate) enum AnalysisError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Ct(#[from] ct::CtError),
+    #[error(transparent)]
+    Mri(#[from] mri::MriError),
+    #[error(transparent)]
+    MriDecode(#[from] dicom_integrity::nifti::MriDecodeError),
+    #[error(transparent)]
+    Integrity(#[from] dicom_integrity::IntegrityError),
     #[error(transparent)]
     Inference(#[from] inference::InferenceError),
     #[error(transparent)]
@@ -90,6 +96,8 @@ pub(crate) struct Content {
     series_structure_sha256: String,
     n_slices: usize,
     sop_instance_uids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    case_id: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,6 +136,40 @@ fn ms(start: Instant) -> f64 {
 }
 fn sha(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
+}
+
+fn content(d: &ContentDigest, depth: usize) -> Content {
+    let (study_uid, series_uid, case_id) = match d {
+        ContentDigest::DicomSeries(d) => (d.study_uid.clone(), d.series_uid.clone(), None),
+        ContentDigest::NiftiSet(n) => (String::new(), String::new(), Some(n.case_id.clone())),
+    };
+    Content {
+        study_uid,
+        series_uid,
+        case_id,
+        series_structure_sha256: d.series_structure_sha256().into(),
+        n_slices: depth,
+        sop_instance_uids: d.instances().iter().map(|i| i.object_ref.clone()).collect(),
+    }
+}
+
+fn bound_mri(
+    source: &Path,
+    digest: &dicom_integrity::NiftiSetDigest,
+) -> Result<dicom_integrity::nifti::MriVolume, AnalysisError> {
+    if digest.instances.len() != 1 {
+        return Err(AnalysisError::Unsupported);
+    }
+    let path = if source.is_dir() {
+        source.join(&digest.instances[0].file_name)
+    } else {
+        source.to_path_buf()
+    };
+    let volume = dicom_integrity::nifti::decode_mri(&path)?;
+    if dicom_integrity::digest_nifti_set(source)? != *digest {
+        return Err(contract("NIfTI changed during decoding"));
+    }
+    Ok(volume)
 }
 
 /// Inclusive voxel bounding boxes; connectivity is over the entire volume.
@@ -192,16 +234,15 @@ fn regions(mask: &mut [u8], shape: [usize; 3]) -> Result<(u32, Vec<Region>), Ana
 }
 pub(crate) fn analyze(
     d: &ContentDigest,
+    source: &Path,
     pixels: Option<&SeriesPixels>,
     args: &ModelArgs,
     read_ms: f64,
     consistency: BoundReport,
 ) -> Result<Analysis, AnalysisError> {
     let start = Instant::now();
-    let (ContentDigest::DicomSeries(d), Some(pixels)) = (d, pixels) else {
-        return Err(AnalysisError::Unsupported);
-    };
-    if pixels.modality != "CT" {
+    let is_mri = matches!(d, ContentDigest::NiftiSet(_));
+    if !is_mri && pixels.is_none_or(|p| p.modality != "CT") {
         return Err(AnalysisError::Unsupported);
     }
     if args.batch == 0
@@ -225,15 +266,19 @@ pub(crate) fn analyze(
         .ok_or_else(|| contract("--ort-dylib is required"))?;
     let export: Export =
         serde_json::from_slice(&fs::read(model_path.with_file_name("export.json"))?)?;
-    if export.pipeline != "branch" || export.modality != "ct" {
+    if export.pipeline != "branch" || export.modality != if is_mri { "mri" } else { "ct" } {
         return Err(AnalysisError::Unsupported);
     }
     // Only the HU / 1000 transform is implemented in Rust (`inference::ct`).
-    if export.ct_input.as_deref().is_some_and(|v| v != "hu1000") {
+    if export
+        .ct_input
+        .as_deref()
+        .is_some_and(|v| is_mri || v != "hu1000")
+    {
         return Err(AnalysisError::Unsupported);
     }
     if ![1, 3, 5].contains(&export.slab)
-        || export.in_channels != export.slab
+        || export.in_channels != export.slab * if is_mri { 4 } else { 1 }
         || export.run_id.is_empty()
     {
         return Err(contract("export model contract"));
@@ -253,25 +298,43 @@ pub(crate) fn analyze(
     let calibration = Calibration::from_json(
         std::str::from_utf8(&cal_bytes).map_err(|_| contract("calibration is not UTF-8"))?,
     )?;
-    let shape = [pixels.slices.len(), pixels.rows, pixels.cols];
-    if pixels
-        .geometry
-        .instances
-        .iter()
-        .any(|g| g.rows != Some(pixels.rows as u32) || g.columns != Some(pixels.cols as u32))
-    {
-        return Err(contract("model requires uniform pixel dimensions"));
-    }
-    let mut volume = Vec::new();
-    for slice in &pixels.slices {
-        volume.extend(ct::normalize(
-            &slice.stored,
-            slice.rescale_slope,
-            slice.rescale_intercept,
-        )?);
-    }
+    let (shape, volume) =
+        if let ContentDigest::NiftiSet(n) = d {
+            let decoded = bound_mri(source, n)?;
+            let [z, _, y, x] = decoded.shape;
+            ([z, y, x], mri::normalize(&decoded.voxels, decoded.shape)?)
+        } else {
+            let pixels = pixels.ok_or(AnalysisError::Unsupported)?;
+            if pixels.geometry.instances.iter().any(|g| {
+                g.rows != Some(pixels.rows as u32) || g.columns != Some(pixels.cols as u32)
+            }) {
+                return Err(contract("model requires uniform pixel dimensions"));
+            }
+            let mut volume = Vec::new();
+            for slice in &pixels.slices {
+                volume.extend(ct::normalize(
+                    &slice.stored,
+                    slice.rescale_slope,
+                    slice.rescale_intercept,
+                )?);
+            }
+            ([pixels.slices.len(), pixels.rows, pixels.cols], volume)
+        };
+    let slabs = |z, n| -> Result<Vec<f32>, AnalysisError> {
+        if is_mri {
+            Ok(mri::slabs(
+                &volume,
+                [shape[0], 4, shape[1], shape[2]],
+                export.slab,
+                z,
+                n,
+            )?)
+        } else {
+            Ok(ct::slabs(&volume, shape, export.slab, z, n)?)
+        }
+    };
     // Validate before loading the runtime.
-    ct::slabs(&volume, shape, export.slab, 0, 1)?;
+    slabs(0, 1)?;
     let mut preprocess = ms(start);
     let infer_start = Instant::now();
     let mut model = OrtLocalizer::load(dylib, model_path, export.in_channels, args.threads)?;
@@ -281,14 +344,14 @@ pub(crate) fn analyze(
     let mut inference = ms(infer_start);
     let mut postprocess = 0.0;
     let mut logits = Vec::new();
-    let mut mask = Vec::with_capacity(volume.len());
+    let mut mask = Vec::with_capacity(shape[0] * shape[1] * shape[2]);
     for z in (0..shape[0]).step_by(args.batch) {
         let n = args.batch.min(shape[0] - z);
         let prep = Instant::now();
-        let input = ct::slabs(&volume, shape, export.slab, z, n)?;
+        let input = slabs(z, n)?;
         preprocess += ms(prep);
         let begin = Instant::now();
-        let output = model.infer(&input, [n, export.slab, shape[1], shape[2]])?;
+        let output = model.infer(&input, [n, export.in_channels, shape[1], shape[2]])?;
         inference += ms(begin);
         let post_batch = Instant::now();
         if output.pixel_shape != [n, 1, shape[1], shape[2]]
@@ -326,13 +389,7 @@ pub(crate) fn analyze(
             calibration_sha256: sha(&cal_bytes),
             source_run_id: export.run_id,
         },
-        content: Content {
-            study_uid: d.study_uid.clone(),
-            series_uid: d.series_uid.clone(),
-            series_structure_sha256: d.series_structure_sha256.clone(),
-            n_slices: shape[0],
-            sop_instance_uids: d.instances.iter().map(|i| i.object_ref.clone()).collect(),
-        },
+        content: content(d, shape[0]),
         slice_logits: logits,
         slice_probabilities: probabilities,
         volume_score: score,
@@ -374,33 +431,31 @@ pub(crate) fn combine(
 pub(crate) fn load_bound(
     path: &Path,
     d: &ContentDigest,
+    source: &Path,
     consistency: &BoundReport,
 ) -> Result<ForensicState, AnalysisError> {
     let a: Analysis = serde_json::from_slice(&fs::read(path)?)?;
-    let ContentDigest::DicomSeries(d) = d else {
-        return Err(AnalysisError::Unsupported);
+    let depth = match d {
+        ContentDigest::DicomSeries(d) if d.modality == "CT" => d.instances.len(),
+        ContentDigest::NiftiSet(n) => bound_mri(source, n)?.shape[0],
+        _ => return Err(AnalysisError::Unsupported),
     };
-    if d.modality != "CT" {
-        return Err(AnalysisError::Unsupported);
-    }
+    let expected = content(d, depth);
     if a.schema != "medtamper.analysis/2"
         || a.interpretation.is_empty()
-        || a.content.series_structure_sha256 != d.series_structure_sha256
-        || a.content.study_uid != d.study_uid
-        || a.content.series_uid != d.series_uid
-        || a.content.n_slices != d.instances.len()
-        || a.content.sop_instance_uids
-            != d.instances
-                .iter()
-                .map(|i| i.object_ref.clone())
-                .collect::<Vec<_>>()
+        || a.content.series_structure_sha256 != expected.series_structure_sha256
+        || a.content.study_uid != expected.study_uid
+        || a.content.series_uid != expected.series_uid
+        || a.content.case_id != expected.case_id
+        || a.content.n_slices != depth
+        || a.content.sop_instance_uids != expected.sop_instance_uids
     {
         return Err(contract("analysis does not match verified content"));
     }
     if !a.volume_score.is_finite()
         || !(0.0..=1.0).contains(&a.volume_score)
-        || a.slice_logits.len() != d.instances.len()
-        || a.slice_probabilities.len() != d.instances.len()
+        || a.slice_logits.len() != depth
+        || a.slice_probabilities.len() != depth
     {
         return Err(contract("invalid analysis scores"));
     }
@@ -434,6 +489,40 @@ pub(crate) fn load_bound(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mri_binding_accepts_single_file_or_directory_and_rejects_changed_or_multiple_objects() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("synthetic.nii.gz");
+        fs::write(
+            &path,
+            include_bytes!("../../inference/tests/fixtures/mri/synthetic.nii.gz"),
+        )
+        .unwrap();
+        let single = dicom_integrity::digest_nifti_set(&path).unwrap();
+        assert_eq!(bound_mri(&path, &single).unwrap().shape, [3, 4, 16, 16]);
+        let directory = dicom_integrity::digest_nifti_set(dir.path()).unwrap();
+        assert_eq!(
+            bound_mri(dir.path(), &directory).unwrap().shape,
+            [3, 4, 16, 16]
+        );
+        let mut changed = single.clone();
+        changed.instances[0].pixel_sha256 = "0".repeat(64);
+        assert!(matches!(
+            bound_mri(&path, &changed),
+            Err(AnalysisError::Contract(_))
+        ));
+        fs::copy(&path, dir.path().join("second.nii.gz")).unwrap();
+        assert!(matches!(
+            bound_mri(dir.path(), &directory),
+            Err(AnalysisError::Contract(_))
+        ));
+        let multiple = dicom_integrity::digest_nifti_set(dir.path()).unwrap();
+        assert!(matches!(
+            bound_mri(dir.path(), &multiple),
+            Err(AnalysisError::Unsupported)
+        ));
+    }
+
     #[test]
     fn hard_consistency_raises_only_state_and_preserves_model_score() {
         let report = dicom_integrity::consistency::ConsistencyReport {

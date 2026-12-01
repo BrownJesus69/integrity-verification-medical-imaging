@@ -27,6 +27,11 @@ VOLUMETRIC = (
     "slice_reorder",
     "slice_substitute",
 )
+# Slice-structure edits mark whole slices: scored by the flagged slice, never by pixels (D-028).
+SLICE_EDITS = ("slice_delete", "slice_duplicate", "slice_reorder", "slice_substitute")
+# Dice and IoU at the run's validation-chosen threshold, and Dice at the pre-registered 0.5.
+OVERLAP = ("dice", "iou", "dice_fixed")
+COMPARED = ("dice", "iou", "volume_auroc", "volume_auprc", "slice_hit_rate")
 type Statistic = Callable[[pd.DataFrame], dict[str, Any]]
 
 
@@ -93,7 +98,9 @@ def prepare(predictions: Predictions) -> tuple[pd.DataFrame, pd.DataFrame, pd.Da
         or (samples.changed_voxels < 0).any()
     ):
         raise EvaluationError("Invalid labels, modality or changed voxel counts")
-    for column in ("dice", "iou", "hd95_mm"):
+    if "dice_fixed" not in samples:
+        raise EvaluationError("Predictions lack Dice at the pre-registered threshold")
+    for column in (*OVERLAP, "hd95_mm"):
         values = samples[column].dropna().to_numpy(dtype=float)
         if not np.isfinite(values).all() or (values < 0).any():
             raise EvaluationError(f"Invalid localization values: {column}")
@@ -122,6 +129,12 @@ def prepare(predictions: Predictions) -> tuple[pd.DataFrame, pd.DataFrame, pd.Da
         )
         volume[f"state_{method}"] = states(volume[f"p_{method}"], band)
     volume = volume.merge(samples, on=identity, validate="one_to_one")
+    # Slices are sorted by z, so idxmax keeps the lowest z among tied maxima.
+    top = slices.loc[slices.groupby("sample_id").p_platt.idxmax(), ["sample_id", "label"]]
+    edited = slices.groupby("sample_id").label.sum().rename("edited_slices").reset_index()
+    volume = volume.merge(
+        top.rename(columns={"label": "top_slice_edited"}), on="sample_id", validate="one_to_one"
+    ).merge(edited, on="sample_id", validate="one_to_one")
     for frame in (volume, slices):
         frame["patient"] = frame.dataset + "/" + frame.subject_id
     regions = predictions.regions.copy()
@@ -178,6 +191,18 @@ def _average(frame: pd.DataFrame, column: str) -> dict[str, Any]:
     return {"value": float(value), "reason": None}
 
 
+def _pixel_eligible(frame: pd.DataFrame) -> pd.DataFrame:
+    return frame.loc[(frame.changed_voxels > 0) & ~frame.family.isin(SLICE_EDITS)]
+
+
+def _slice_hit(frame: pd.DataFrame) -> dict[str, Any]:
+    """Share of slice-edited volumes whose top-scoring slice is an edited slice."""
+    eligible = frame.loc[frame.family.isin(SLICE_EDITS) & (frame.edited_slices > 0)]
+    if eligible.empty:
+        return _undefined("no slice-edited volume with an edited slice")
+    return {"value": float((eligible.top_slice_edited == 1).mean()), "reason": None}
+
+
 def _froc(frame: pd.DataFrame, target: float) -> dict[str, Any]:
     if frame.empty:
         return _undefined("no eligible region scans")
@@ -228,11 +253,14 @@ def _measures(
                 add(metric, frame, lambda f, m=metric: _rank(f, m, "p_platt"))
             slice_frame = slices.loc[slices.sample_id.isin(frame.sample_id)]
             add("slice_auroc", slice_frame, lambda f: _rank(f, "slice_auroc", "p_platt"))
-            for column in ("dice", "iou", "hd95_mm"):
-                eligible = frame.loc[frame.changed_voxels > 0]
-                if column == "hd95_mm":
-                    eligible = eligible.loc[eligible[column].notna()]
-                add(column, eligible, lambda f, c=column: _average(f, c))
+            if family not in SLICE_EDITS:
+                for column in (*OVERLAP, "hd95_mm"):
+                    eligible = _pixel_eligible(frame)
+                    if column == "hd95_mm":
+                        eligible = eligible.loc[eligible[column].notna()]
+                    add(column, eligible, lambda f, c=column: _average(f, c))
+            if family in (*SLICE_EDITS, "overall", "volumetric", "trained"):
+                add("slice_hit_rate", frame, _slice_hit)
             region_frame = regions.loc[regions.sample_id.isin(frame.sample_id)]
             for target in cfg["fp_per_scan"]:
                 add(f"sensitivity_at_fp_{target:g}", region_frame, lambda f, t=target: _froc(f, t))
@@ -293,7 +321,7 @@ def _measures(
                             part = f.loc[f.cohort == cohort]
                             values.append(
                                 (
-                                    _average(part, "dice")
+                                    _average(_pixel_eligible(part), "dice")
                                     if m == "dice"
                                     else _rank(part, m, "p_platt")
                                 )["value"]
@@ -460,12 +488,7 @@ def _serial_tables(
             metric, family, stratum, modality, method = identity
             if modality != row["modality"] or method != "platt":
                 continue
-            if metric not in (
-                "dice",
-                "iou",
-                "volume_auroc",
-                "volume_auprc",
-            ) and not metric.startswith("sensitivity_at_fp_"):
+            if metric not in COMPARED and not metric.startswith("sensitivity_at_fp_"):
                 continue
             if row["experiment"] == "E3" and family not in ("volumetric", "lesion_removal"):
                 continue
@@ -657,12 +680,7 @@ def _parallel_tables(
             metric, family, stratum, modality, method = identity
             if modality != row["modality"] or method != "platt":
                 continue
-            if metric not in (
-                "dice",
-                "iou",
-                "volume_auroc",
-                "volume_auprc",
-            ) and not metric.startswith("sensitivity_at_fp_"):
+            if metric not in COMPARED and not metric.startswith("sensitivity_at_fp_"):
                 continue
             if row["experiment"] == "E3" and family not in ("volumetric", "lesion_removal"):
                 continue

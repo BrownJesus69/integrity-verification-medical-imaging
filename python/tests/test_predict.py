@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 import torch
 
+from medtamper.calibration import CalibrationError, pixel
 from medtamper.config import ConfigError, predict_config, repo_root, train_config
 from medtamper.data.cache import sha256, write_json
 from medtamper.data.slabs import SlabDataset, input_channels
@@ -122,6 +123,12 @@ def make_run(root: Path, cache: Path, run: dict[str, Any], run_id: str = "frozen
 
 def output(root: Path, split: str = "val", run_id: str = "frozen") -> Path:
     return root / "experiments/predictions/v1" / split / run_id
+
+
+def freeze(root: Path, cfg: dict[str, Any], run_id: str = "frozen") -> dict[str, Any]:
+    """Validation prediction followed by the D-028 threshold selection."""
+    predict.predict_split(root, run_id, "val", cfg, device="cpu")
+    return pixel.write_selection(root, run_id, cfg)
 
 
 @pytest.mark.parametrize("k", [1, 5])
@@ -359,14 +366,23 @@ def test_test_discipline_and_val_overwrite(synthetic: tuple) -> None:
     calibration = root / f"experiments/calibration/{version}/frozen/calibration.json"
     calibration.parent.mkdir(parents=True)
     write_json(calibration, {"source_run_id": "frozen"})
+    with pytest.raises(predict.PredictionError, match="Missing frozen pixel threshold"):
+        predict.predict_split(root, "frozen", "test", cfg, device="cpu")
+    artifact = freeze(root, cfg)
     predict.predict_split(root, "frozen", "test", cfg, device="cpu")
     frozen = (output(root, "test") / "manifest.json").read_bytes()
+    manifest = json.loads(frozen)
+    assert manifest["pixel_threshold"] == artifact["threshold"]
+    assert manifest["pixel_threshold_sha256"] == sha256(
+        pixel.artifact_path(root, "frozen", cfg, "experiments")
+    )
     for overwrite, reason in ((False, "cannot be rerun"), (True, "overwrite is forbidden")):
         with pytest.raises(predict.PredictionError, match=reason):
             predict.predict_split(root, "frozen", "test", cfg, device="cpu", overwrite=overwrite)
     assert (output(root, "test") / "manifest.json").read_bytes() == frozen
     entries = [json.loads(line) for line in log.read_text().splitlines()]
-    assert len(entries) == 4 and [e["resumed"] for e in entries] == [False, False, True, True]
+    assert len(entries) == 5
+    assert [e["resumed"] for e in entries] == [False, False, False, True, True]
     assert all(e["checkpoint_sha256"] == entries[0]["checkpoint_sha256"] for e in entries)
     predict.predict_split(root, "frozen", "val", cfg, device="cpu")
     sentinel = output(root) / "obsolete"
@@ -382,6 +398,7 @@ def test_test_resume_access(synthetic: tuple, monkeypatch: pytest.MonkeyPatch) -
     calibration = root / f"experiments/calibration/{version}/frozen/calibration.json"
     calibration.parent.mkdir(parents=True)
     write_json(calibration, {"source_run_id": "frozen"})
+    freeze(root, predict_config())
     real = predict.predict_sample
     calls: list[str] = []
 
@@ -410,6 +427,14 @@ def test_test_resume_access(synthetic: tuple, monkeypatch: pytest.MonkeyPatch) -
         ("batch_size = 8", "batch_size = true"),
         ("region_min_voxels = 10", "region_min_voxels = 0"),
         ("pixel_threshold = 0.5", "pixel_threshold = nan"),
+        ("pixel_threshold = 0.5", "pixel_threshold = 0.52"),
+        ("0.45, 0.5, 0.55", "0.45, 0.55"),
+        ("0.9, 0.95]", "0.95, 0.9]"),
+        (
+            'pixel_threshold_families = ["copy_move", "intensity", "lesion_insertion", "noise"]',
+            "pixel_threshold_families = []",
+        ),
+        ('"lesion_insertion", "noise"]', '"lesion_insertion", "lesion_insertion"]'),
         ('"clean", "copy_move"', '"unknown", "copy_move"'),
         ("0.1, 0.2", "0.2, 0.1"),
         ("0.1, 0.2", "0.1, 0.1"),
@@ -464,3 +489,77 @@ def test_cli(synthetic: tuple, monkeypatch: pytest.MonkeyPatch) -> None:
         sys, "argv", ["predict_split", "--run-id", "missing", "--split", "val", "--device", "cpu"]
     )
     assert module.main() == 1
+
+
+def test_grid_counts_and_threshold(synthetic: tuple) -> None:
+    root, cache, rows = synthetic
+    make_run(root, cache, dict(pipeline="branch", modality="ct", slab=1))
+    model, _, _ = predict.load_run(root, "frozen")
+    cfg = predict_config()
+    row = next(r for r in rows if r["dataset"] == "lidc" and r["family"] == "copy_move")
+    image, mask = DeltaCache(cache).sample(row["sample_id"]).reconstruct()
+    run = dict(pipeline="branch", modality="ct", slab=1)
+    outputs = {
+        t: predict.predict_sample(model, image, mask, row, run, cfg, threshold=t)
+        for t in (0.3, 0.5)
+    }
+    probability = np.zeros(mask.shape, dtype=np.float32)
+    with torch.inference_mode():
+        for zs, batch in predict.sample_inputs(image, row, run, cfg["batch_size"]):
+            probability[zs] = model(batch)[0].float().sigmoid().numpy()[:, 0]
+    gt = mask.astype(bool)
+    for t, (_, sample, _, predicted) in outputs.items():
+        assert sample["pixel_threshold"] == t
+        assert np.array_equal(predicted, probability >= t)
+        assert sample["dice"] == lesion.dice_iou(probability >= t, gt)["dice"]
+        assert sample["dice_fixed"] == lesion.dice_iou(probability >= 0.5, gt)["dice"]
+        assert sample["grid_predicted_voxels"] == [
+            int((probability >= g).sum()) for g in cfg["pixel_threshold_grid"]
+        ]
+        assert sample["grid_intersection"] == [
+            int((probability[gt] >= g).sum()) for g in cfg["pixel_threshold_grid"]
+        ]
+    with pytest.raises(predict.PredictionError, match="grid value"):
+        predict.predict_sample(model, image, mask, row, run, cfg, threshold=0.33)
+
+
+def test_validation_family_filter(synthetic: tuple) -> None:
+    root, cache, _ = synthetic
+    make_run(root, cache, dict(pipeline="branch", modality="ct", slab=1))
+    cfg = predict_config()
+    manifest = predict.predict_split(
+        root, "frozen", "val", cfg, device="cpu", families=["noise", "clean"]
+    )
+    samples = pd.read_parquet(output(root) / "samples.parquet")
+    assert sorted(samples.family) == ["clean", "noise"]
+    assert manifest["families"] == ["clean", "noise"]
+    for families in (["noise", "noise"], []):
+        with pytest.raises(predict.PredictionError, match="distinct"):
+            predict.predict_split(root, "frozen", "val", cfg, device="cpu", families=families)
+    with pytest.raises(predict.PredictionError, match="Only validation"):
+        predict.predict_split(root, "frozen", "test", cfg, device="cpu", families=["noise"])
+    with pytest.raises(CalibrationError, match="omit a selection family"):
+        pixel.write_selection(root, "frozen", cfg)
+
+
+def test_frozen_threshold_identity(synthetic: tuple) -> None:
+    root, cache, _ = synthetic
+    make_run(root, cache, dict(pipeline="branch", modality="ct", slab=1))
+    cfg = predict_config()
+    freeze(root, cfg)
+    with pytest.raises(CalibrationError, match="already frozen"):
+        pixel.write_selection(root, "frozen", cfg)
+    path = pixel.artifact_path(root, "frozen", cfg, "experiments")
+    _, _, identity = predict.load_run(root, "frozen")
+    artifact = json.loads(path.read_text())
+    artifact["threshold"] = 0.3
+    write_json(path, artifact)
+    assert pixel.load_threshold(root, "frozen", cfg, identity) == (0.3, sha256(path))
+    for key, value in (("checkpoint_sha256", "0" * 64), ("threshold", 0.33), ("run_id", "x")):
+        write_json(path, {**artifact, key: value})
+        with pytest.raises(CalibrationError, match="identity mismatch"):
+            pixel.load_threshold(root, "frozen", cfg, identity)
+    changed = {**cfg, "batch_size": 4}
+    write_json(path, artifact)
+    with pytest.raises(CalibrationError, match="identity mismatch"):
+        pixel.load_threshold(root, "frozen", changed, identity)

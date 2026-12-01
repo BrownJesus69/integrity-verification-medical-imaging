@@ -17,6 +17,8 @@ import numpy as np
 import pandas as pd
 import torch
 
+from medtamper.calibration import CalibrationError
+from medtamper.calibration.pixel import load_threshold
 from medtamper.config import ConfigError, calibration_config
 from medtamper.data.cache import external_directory, safe_path, sha256, write_json
 from medtamper.data.slabs import input_channels, normalization_stats, normalize, slab_indices
@@ -165,9 +167,18 @@ def predict_sample(
     cfg: dict[str, Any],
     *,
     device: str | torch.device = "cpu",
+    threshold: float | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]], np.ndarray]:
-    """Return raw slice logits, volume metrics, region counts and a binary z,y,x mask."""
+    """Return raw slice logits, volume metrics, region counts and a binary z,y,x mask.
+
+    ``threshold`` is the run's frozen validation-chosen mask threshold (D-028); by default the
+    pre-registered ``pixel_threshold``. Dice at the pre-registered value and the per-grid
+    predicted/intersecting voxel counts are always recorded.
+    """
+    threshold = cfg["pixel_threshold"] if threshold is None else threshold
     try:
+        if threshold not in cfg["pixel_threshold_grid"]:
+            raise PredictionError("Mask threshold must be a configured grid value")
         if image.shape[-2:] != mask.shape[-2:] or len(image) != len(mask):
             raise PredictionError("Image and mask geometry differ")
         if any(n % 16 for n in image.shape[-2:]):
@@ -194,7 +205,7 @@ def predict_sample(
                 logits = score.float().cpu().numpy()
                 probability[zs] = p
                 for i, z in enumerate(zs):
-                    predicted = p[i] >= cfg["pixel_threshold"]
+                    predicted = p[i] >= threshold
                     slices.append(
                         {
                             **identity,
@@ -206,8 +217,16 @@ def predict_sample(
                             "intersection": int((predicted & gt[z]).sum()),
                         }
                     )
-        predicted = probability >= cfg["pixel_threshold"]
+        predicted = probability >= threshold
         overlap = lesion.dice_iou(predicted, gt)
+        fixed = lesion.dice_iou(probability >= cfg["pixel_threshold"], gt)
+        inside = probability[gt]
+        grid_predicted = [
+            int(np.count_nonzero(probability >= t)) for t in cfg["pixel_threshold_grid"]
+        ]
+        grid_intersection = [
+            int(np.count_nonzero(inside >= t)) for t in cfg["pixel_threshold_grid"]
+        ]
         count = lesion.components(gt)[1]
         distance = _hd95(predicted, gt, row, cfg, count)
         sample = {
@@ -215,9 +234,13 @@ def predict_sample(
             "n_slices": len(image),
             "changed_voxels": int(gt.sum()),
             "predicted_voxels": int(predicted.sum()),
+            "pixel_threshold": float(threshold),
             "dice": overlap["dice"],
             "iou": overlap["iou"],
             "dice_reason": overlap["reason"],
+            "dice_fixed": fixed["dice"],
+            "grid_predicted_voxels": grid_predicted,
+            "grid_intersection": grid_intersection,
             "hd95_mm": distance["value"],
             "hd95_reason": distance["reason"],
             "gt_components": count,
@@ -259,8 +282,13 @@ def predict_split(
     device: str = "cuda",
     overwrite: bool = False,
     experiments_dir: str = "experiments",
+    families: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Predict every matching split sample, resuming verified parts under frozen identities."""
+    """Predict every matching split sample, resuming verified parts under frozen identities.
+
+    ``families`` restricts validation prediction (for threshold selection); test always
+    predicts every sample.
+    """
     try:
         return _predict_split(
             root,
@@ -270,9 +298,12 @@ def predict_split(
             device=device,
             overwrite=overwrite,
             experiments_dir=experiments_dir,
+            families=families,
         )
     except PredictionError:
         raise
+    except CalibrationError as exc:
+        raise PredictionError(str(exc)) from exc
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, ConfigError) as exc:
         raise PredictionError(f"Prediction failed for {run_id}/{split}: {exc}") from exc
 
@@ -286,10 +317,17 @@ def _predict_split(
     device: str,
     overwrite: bool,
     experiments_dir: str,
+    families: list[str] | None = None,
 ) -> dict[str, Any]:
     start = time.monotonic()
     if split not in ("val", "test"):
         raise PredictionError("split must be val or test")
+    if families is not None:
+        if split != "val":
+            raise PredictionError("Only validation prediction may be restricted to families")
+        if not families or len(set(families)) != len(families):
+            raise PredictionError("families must be a non-empty list of distinct names")
+        families = sorted(families)
     root = external_directory(root)
     model, resolved, identity = load_run(root, run_id, experiments_dir)
     run = resolved["runs"][resolved["run_name"]]
@@ -325,6 +363,9 @@ def _predict_split(
         )
         if not calibration.is_file():
             raise PredictionError("Missing calibration artifact before test access")
+        threshold, threshold_hash = load_threshold(root, run_id, cfg, identity, experiments_dir)
+    else:
+        threshold, threshold_hash = float(cfg["pixel_threshold"]), None
     target = torch.device(device)
     if target.type not in ("cpu", "cuda"):
         raise PredictionError("Only CPU and CUDA devices are supported")
@@ -340,6 +381,7 @@ def _predict_split(
             r
             for r in cache.samples.values()
             if r["split"] == split
+            and (families is None or r["family"] in families)
             and (run["modality"] == "both" or (r["dataset"] == "lidc") == (run["modality"] == "ct"))
         ),
         key=lambda r: r["sample_id"],
@@ -363,6 +405,9 @@ def _predict_split(
             "predict_config_sha256": _digest(cfg),
             "split": split,
             "device": str(target),
+            "families": families,
+            "pixel_threshold": threshold,
+            "pixel_threshold_sha256": threshold_hash,
         }
     )
     output.mkdir(parents=True, exist_ok=True)
@@ -387,7 +432,7 @@ def _predict_split(
             raise PredictionError(f"Subject/sample split mismatch: {sid}")
         image, mask = cache.sample(sid).reconstruct()
         slices, sample, regions, predicted = predict_sample(
-            model, image, mask, row, run, cfg, device=target
+            model, image, mask, row, run, cfg, device=target, threshold=threshold
         )
         names = [f"parts/{sid}.parquet", f"parts/{sid}.json", f"masks/{sid}.npz"]
         paths = [safe_path(output, name) for name in names]

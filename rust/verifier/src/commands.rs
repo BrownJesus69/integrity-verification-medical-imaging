@@ -251,17 +251,27 @@ fn verify(args: VerifyArgs) -> Result<i32> {
         analyze::load_bound(
             path,
             &d,
+            &args.series_dir,
             consistency.as_ref().context("--consistency is required")?,
         )?
     } else if args.model.model.is_some() {
         match analyze::analyze(
             &d,
+            &args.series_dir,
             pixels.as_ref(),
             &args.model,
             read_ms,
             consistency.clone().context("--consistency is required")?,
         ) {
             Err(analyze::AnalysisError::Ct(error)) => {
+                eprintln!("{error}");
+                return Ok(3);
+            }
+            Err(
+                error @ (analyze::AnalysisError::Mri(_)
+                | analyze::AnalysisError::MriDecode(_)
+                | analyze::AnalysisError::Integrity(_)),
+            ) => {
                 eprintln!("{error}");
                 return Ok(3);
             }
@@ -456,12 +466,21 @@ pub(crate) fn run(command: Commands) -> Result<i32> {
             };
             let result = match analyze::analyze(
                 &d,
+                &args.series_dir,
                 pixels.as_ref(),
                 &args.settings,
                 start.elapsed().as_secs_f64() * 1000.0,
                 bound_report(&args.consistency, pixels.as_ref())?,
             ) {
                 Err(analyze::AnalysisError::Ct(error)) => {
+                    eprintln!("{error}");
+                    return Ok(3);
+                }
+                Err(
+                    error @ (analyze::AnalysisError::Mri(_)
+                    | analyze::AnalysisError::MriDecode(_)
+                    | analyze::AnalysisError::Integrity(_)),
+                ) => {
                     eprintln!("{error}");
                     return Ok(3);
                 }

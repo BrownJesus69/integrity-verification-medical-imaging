@@ -135,6 +135,116 @@ fn gzip_and_plain_files_hash_identically() {
         digest_nifti_file(&b).unwrap()
     );
 }
+
+#[test]
+fn mri_decodes_integer_float_endian_gzip_and_axis_order() {
+    let dir = tempfile::tempdir().unwrap();
+    for datatype in [4, 16] {
+        for big in [false, true] {
+            for gzip in [false, true] {
+                let s = Spec {
+                    dims: vec![2, 3, 2, 4],
+                    datatype,
+                    bitpix: if datatype == 4 { 16 } else { 32 },
+                    big,
+                    ..Spec::default()
+                };
+                let vals = values(&s);
+                let path = write(dir.path(), "mri.nii.gz", &encode(&s, &vals), gzip);
+                let decoded = decode_mri(&path).unwrap();
+                assert_eq!(decoded.shape, [2, 4, 3, 2]);
+                for z in 0..2 {
+                    for c in 0..4 {
+                        for y in 0..3 {
+                            for x in 0..2 {
+                                assert_eq!(
+                                    decoded.voxels[((z * 4 + c) * 3 + y) * 2 + x],
+                                    vals[((c * 2 + z) * 3 + y) * 2 + x] as f32
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mri_rejects_shape_datatype_scaling_and_malformed_streams() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = Spec {
+        dims: vec![2, 3, 2, 4],
+        ..Spec::default()
+    };
+    let huge = Spec {
+        dims: vec![32767, 32767, 32767, 4],
+        ..base.clone()
+    };
+    let p = write(dir.path(), "huge.nii", &encode(&huge, &[]), false);
+    assert!(matches!(decode_mri(&p), Err(MriDecodeError::Allocation)));
+    for dims in [
+        vec![2, 3, 2],
+        vec![2, 3, 2, 3],
+        vec![2, 3, 2, 5],
+        vec![0, 3, 2, 4],
+    ] {
+        let s = Spec {
+            dims,
+            ..base.clone()
+        };
+        let p = write(dir.path(), "a.nii", &encode(&s, &values(&s)), false);
+        assert!(matches!(decode_mri(&p), Err(MriDecodeError::Dimensions)));
+    }
+    for (datatype, bitpix) in [(32, 64), (128, 24), (4, 32)] {
+        let s = Spec {
+            datatype,
+            bitpix,
+            ..base.clone()
+        };
+        let p = write(dir.path(), "a.nii", &encode(&s, &values(&s)), false);
+        assert!(matches!(decode_mri(&p), Err(MriDecodeError::Datatype(..))));
+    }
+    let s = Spec {
+        scl_slope: 2.0,
+        ..base.clone()
+    };
+    let p = write(dir.path(), "a.nii", &encode(&s, &values(&s)), false);
+    assert!(matches!(decode_mri(&p), Err(MriDecodeError::Scaling)));
+    for offset in [f32::NAN, 348.0, 352.5, 4096.0] {
+        let s = Spec {
+            vox_offset: offset,
+            ..base.clone()
+        };
+        let p = write(dir.path(), "a.nii", &encode(&s, &values(&s)), false);
+        assert!(matches!(decode_mri(&p), Err(MriDecodeError::Integrity(_))));
+    }
+    for length in [0, 100, 348, 351, 360] {
+        let mut bytes = encode(&base, &values(&base));
+        bytes.truncate(length);
+        let p = write(dir.path(), "a.nii", &bytes, false);
+        assert!(matches!(decode_mri(&p), Err(MriDecodeError::Integrity(_))));
+    }
+    let s = Spec {
+        datatype: 16,
+        bitpix: 32,
+        ..base.clone()
+    };
+    let mut vals = values(&s);
+    vals[0] = i64::MIN;
+    let p = write(dir.path(), "a.nii", &encode(&s, &vals), false);
+    assert!(matches!(decode_mri(&p), Err(MriDecodeError::NonFinite)));
+    let mut bytes = encode(&base, &values(&base));
+    bytes.push(0);
+    let p = write(dir.path(), "a.nii", &bytes, false);
+    assert!(matches!(decode_mri(&p), Err(MriDecodeError::Integrity(_))));
+    let p = write(dir.path(), "a.nii.gz", &encode(&base, &values(&base)), true);
+    let mut bytes = fs::read(&p).unwrap();
+    let last = bytes.len() - 5;
+    bytes[last] ^= 1;
+    fs::write(&p, bytes).unwrap();
+    assert!(matches!(decode_mri(&p), Err(MriDecodeError::Integrity(_))));
+}
 #[test]
 fn big_and_little_endian_hash_identically() {
     let le = Spec::default();

@@ -13,10 +13,16 @@ import torch
 from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.uid import CTImageStorage, ExplicitVRLittleEndian, generate_uid
 
+from medtamper.calibration import pixel
 from medtamper.config import calibration_config, predict_config, repo_root, train_config
 from medtamper.data.cache import sha256, write_json
 from medtamper.data.slabs import input_channels
-from medtamper.evaluation.predict import PredictionError, predict_sample, sample_inputs
+from medtamper.evaluation.predict import (
+    PredictionError,
+    load_run,
+    predict_sample,
+    sample_inputs,
+)
 from medtamper.external import ctgan
 from medtamper.models.localizer import Localizer
 
@@ -328,7 +334,26 @@ def test_external_prediction(cache_inputs: tuple) -> None:
         )
         cal.parent.mkdir(parents=True)
         write_json(cal, {"run_id": run_id})
+        with pytest.raises(PredictionError, match="Missing frozen pixel threshold"):
+            script.predict_external(root, run_id, cfg, external_cfg)
+        identity = load_run(root, run_id)[2]
+        artifact = pixel.artifact_path(root, run_id, cfg, "experiments")
+        artifact.parent.mkdir(parents=True)
+        write_json(
+            artifact,
+            {
+                "schema": pixel.SCHEMA,
+                "run_id": run_id,
+                "version": cfg["version"],
+                "predict_config_sha256": pixel.config_digest(cfg),
+                "checkpoint_sha256": identity["checkpoint_sha256"],
+                "run_config_sha256": identity["run_config_sha256"],
+                "threshold": 0.3,
+            },
+        )
         result = script.predict_external(root, run_id, cfg, external_cfg)
+        assert result["pixel_threshold"] == 0.3
+        assert result["pixel_threshold_sha256"] == sha256(artifact)
         out = root / cfg["output_dir"] / cfg["version"] / "external_ctgan" / run_id
         assert result["schema"] == "medtamper.predictions/1"
         assert result["counts"]["samples"] == 6 and result["counts"]["slices"] == 24
@@ -358,7 +383,7 @@ def test_external_prediction(cache_inputs: tuple) -> None:
             "unmapped",
         }
         assert point_table["probability_max"].between(0, 1).all()
-        assert (point_table["mask_hit"] == (point_table["probability_max"] >= 0.5)).all()
+        assert (point_table["mask_hit"] == (point_table["probability_max"] >= 0.3)).all()
         expected = {
             "slices": {"z", "label", "logit", "modality"},
             "samples": {"dice", "iou", "hd95_mm", "state", "gt_level", "hu_threshold"},
@@ -374,7 +399,7 @@ def test_external_prediction(cache_inputs: tuple) -> None:
         with pytest.raises(PredictionError, match="CT run"):
             script.predict_external(root, "mri", cfg, external_cfg)
         accesses = (out.parent.parent / "external_access.jsonl").read_text().splitlines()
-        assert len(accesses) == 3
+        assert len(accesses) == 4
     finally:
         torch.set_num_threads(previous)
 
@@ -403,12 +428,20 @@ def test_point_box_maximum(volumes: tuple) -> None:
     row = {"sample_id": "x", "dataset": "ctgan", "modality": "ct"}
     run = {"pipeline": "branch", "slab": 1}
     actual = script.point_predictions(
-        model, image, meta, row, run, {"batch_size": 2}, {"slices": 2, "inplane_voxels": 1}, "cpu"
+        model,
+        image,
+        meta,
+        row,
+        run,
+        {"batch_size": 2},
+        {"slices": 2, "inplane_voxels": 1},
+        "cpu",
+        0.4,
     )
     batch = next(sample_inputs(image, row, run, batch_size=len(image)))[1]
     expected = float(batch[1:6, 0, 3:6, 4:7].sigmoid().max())
     assert actual[0]["probability_max"] == expected
-    assert actual[0]["mask_hit"] == (expected >= 0.5)
+    assert actual[0]["mask_hit"] == (expected >= 0.4)
     assert actual[1]["probability_max"] is None and actual[1]["point_reason"]
 
 

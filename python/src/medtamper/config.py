@@ -175,6 +175,8 @@ def predict_config(root: Path | None = None) -> dict[str, Any]:
         "output_dir",
         "batch_size",
         "pixel_threshold",
+        "pixel_threshold_grid",
+        "pixel_threshold_families",
         "region_thresholds",
         "region_min_voxels",
         "region_families",
@@ -208,7 +210,17 @@ def predict_config(root: Path | None = None) -> dict[str, Any]:
     value = cfg["pixel_threshold"]
     if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value < 1:
         raise ConfigError("pixel_threshold must be finite in (0, 1)")
-    for key in ("region_families", "hd95_families"):
+    grid = cfg["pixel_threshold_grid"]
+    if (
+        not isinstance(grid, list)
+        or any(type(v) not in (int, float) or not math.isfinite(v) or not 0 < v < 1 for v in grid)
+        or any(a >= b for a, b in pairwise(grid))
+        or value not in grid
+    ):
+        raise ConfigError(
+            "pixel_threshold_grid must be strictly increasing in (0, 1) and contain pixel_threshold"
+        )
+    for key in ("region_families", "hd95_families", "pixel_threshold_families"):
         values = cfg[key]
         if (
             not isinstance(values, list)
@@ -216,6 +228,8 @@ def predict_config(root: Path | None = None) -> dict[str, Any]:
             or len(set(values)) != len(values)
         ):
             raise ConfigError(f"{key} must contain unique known families")
+    if not cfg["pixel_threshold_families"]:
+        raise ConfigError("pixel_threshold_families must not be empty")
     return cfg
 
 
@@ -731,6 +745,56 @@ def _validate_matrix(cfg: dict[str, Any]) -> None:
             raise ConfigError(f"matrix.iterations.{modality} must be an integer >= 1")
 
 
+_TRUST_KEYS = {
+    "observations",
+    "observations_sha256",
+    "detector_methods",
+    "fpr_max",
+    "missing_scenario",
+    "post_sign_scenario",
+    "signed_after_tamper_scenario",
+}
+
+
+def _trust_evaluation(table: Any) -> dict[str, Any]:
+    """Validate the optional E2/E6 trust-evaluation table."""
+    if not isinstance(table, dict) or set(table) != _TRUST_KEYS:
+        raise ConfigError("Unexpected or missing [trust] evaluation keys")
+    path = table["observations"]
+    if (
+        not isinstance(path, str)
+        or not path
+        or any(p in ("", ".", "..") for p in path.split("/"))
+        or any(c in path for c in '\\:<>"|?*')
+        or Path(path).is_absolute()
+        or Path(path).drive
+    ):
+        raise ConfigError("Unsafe [trust] observations path")
+    digest = table["observations_sha256"]
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or any(c not in "0123456789abcdef" for c in digest)
+    ):
+        raise ConfigError("[trust] observations_sha256 must be 64 lowercase hex digits")
+    methods = table["detector_methods"]
+    if (
+        not isinstance(methods, list)
+        or not methods
+        or len(set(methods)) != len(methods)
+        or not set(methods) <= {"youden", "fpr"}
+    ):
+        raise ConfigError("[trust] detector_methods must be distinct values of youden, fpr")
+    if type(table["fpr_max"]) not in (int, float) or not 0 < table["fpr_max"] < 1:
+        raise ConfigError("[trust] fpr_max must be in (0, 1)")
+    scenarios = [
+        table[k] for k in ("missing_scenario", "post_sign_scenario", "signed_after_tamper_scenario")
+    ]
+    if any(not isinstance(s, str) or not s for s in scenarios) or len(set(scenarios)) != 3:
+        raise ConfigError("[trust] scenario names must be distinct non-empty strings")
+    return table
+
+
 def evaluate_config(root: Path | None = None) -> dict[str, Any]:
     """Load strict evaluation settings; require frozen membership when a matrix exists.
 
@@ -752,8 +816,10 @@ def evaluate_config(root: Path | None = None) -> dict[str, Any]:
         "removal_strata_voxels",
         "comparisons",
     }
-    if set(cfg) != keys:
+    if set(cfg) - {"trust"} != keys:
         raise ConfigError("Unexpected or missing evaluation keys")
+    if "trust" in cfg:
+        cfg["trust"] = _trust_evaluation(cfg["trust"])
     for key in ("version", "output_dir"):
         value = cfg[key]
         if (

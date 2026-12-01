@@ -238,3 +238,37 @@ Format: ID, date, status, decision, alternatives, rationale, trade-offs, consequ
 - **Not reported:** region sensitivity and HD95. CT-GAN rewrites a whole 64³ cube with mostly 1–10 HU changes, so higher levels are speckled (median 384–512 components) and level 1 fragments in a few scans.
 - **Excluded from voxel metrics:** scan 1402 (correlation-mapped) and 1003 (unmapped) appear only in the point-hit report.
 - **Details:** `plans/phase4i-ctgan.md`.
+
+## D-028: Post-matrix evaluation fixes (validation only; fixed before any test access)
+- **Date:** 2026-12-01 · **Status:** Accepted (project lead, after reviewing the 24-run training-time validation metrics; no test prediction exists)
+- **Evidence (validation, raw end-of-training scores):**
+  - CT slab runs lose pixel localization on some seeds while slice detection holds (lesion-insertion Dice ct_3 0.74 / 0.76 / 0.08, ct_5 0.65 / 0.31 / 0.04), with every run thresholded at a fixed 0.5;
+  - slice-structure edits mark the whole slice, so CT slab runs score pixel Dice 0.000 on them while detecting the edited slices at slice AUROC ≥ 0.99;
+  - CT slab runs do not detect noise (volume AUROC 0.50) while `ct_2d` does (0.82), and `ct_2d` cannot see slice-structure edits (0.50).
+- **Fix 1, pixel threshold chosen on validation:**
+  - grid 0.05, 0.10, …, 0.95; every prediction records predicted and intersecting voxels at each grid value;
+  - per run, the threshold maximizes the mean per-volume Dice over validation volumes with changed voxels in the trained local families (copy-move, intensity, lesion insertion, noise); ties go to the value closest to 0.5, then the lower one;
+  - the chosen threshold is frozen before test access and used for test and external masks, Dice, IoU and HD95. Dice at the pre-registered 0.5 is reported alongside;
+  - region detection (FROC) keeps its own threshold sweep and is unchanged.
+- **Fix 2, slice-structure edits scored by slice:**
+  - slice delete, duplicate, reorder and substitute leave every pixel metric (Dice, IoU, HD95, FROC), including pooled scopes;
+  - they are scored by `slice_hit_rate`: the share of tampered volumes whose top-scoring slice (calibrated probability; lowest z on ties) is an edited slice. Slice and volume AUROC are unchanged.
+- **Fix 3, CT 2D + 5-slice fusion (`ct_fused`):**
+  - per training seed, `ct_2d` and `ct_5` with the same seed; slice probability is the rule applied to the two frozen Platt probabilities, then the frozen top-k volume mean (k from calibration, which must agree);
+  - rule ∈ {max, mean}, chosen by the higher seed-mean validation volume AUROC over all CT validation volumes; ties go to mean. Validation inputs are the logits the calibration was fitted on;
+  - detection only (volume AUROC/AUPRC, slice AUROC, slice hit rate). Localization and trust decisions are not fused. Paired patient-bootstrap comparisons against `ct_5` and `ct_2d` use the `evaluate.toml` settings;
+  - reported whatever the outcome.
+- **Deferred:** CT slab noise/intensity training changes. D-025 found Dice 0 for intensity and noise in all five pilot inputs, so a new input design needs its own pilot first (project lead: after these fixes).
+- **Details:** `plans/phase4m-post-matrix-fixes.md`.
+
+## D-029: Seed ensembles and MRI 2D + 5-slice fusion (fixed before any test access)
+- **Date:** 2026-12-01 · **Status:** Accepted (project lead)
+- **Seed ensemble (every matrix configuration):**
+  - per configuration, the ensemble slice probability is the mean of the three seeds' frozen Platt probabilities; the volume score is the frozen top-k mean (k must agree across seeds);
+  - no rule is chosen, so nothing is fitted on validation; validation numbers are reported as a dry run;
+  - detection only (volume AUROC/AUPRC, slice AUROC, slice hit rate, per family and pooled); pixel maps are not saved, so there is no ensemble localization;
+  - each ensemble is compared with the seed-mean of its single-seed runs by a patient bootstrap on the same draws (`evaluate.toml` settings);
+  - reported whatever the outcome.
+- **MRI fusion (`mri_fused`):** `mri_2d` + `mri_5` under exactly the D-028 CT rule (same-seed pairs; max or mean chosen by seed-mean validation volume AUROC, ties to mean; detection only).
+- **Deferred together (project lead):** CT slab noise/intensity input study, the validation threshold pass, test scoring of all runs, and longer CT training (D-026 budget at the top of its grid).
+- **Details:** `plans/phase4n-ensemble-fusion.md`.

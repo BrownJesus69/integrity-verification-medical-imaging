@@ -312,3 +312,73 @@
 - **CT is again at the top of the grid** (+0.012 from 40k to 80k, against +0.026 from 20k to 40k). Further CT gains from training length alone are possible but shrinking; this is reported as a limitation, and the grid is not extended again.
 - **Frozen:** `configs/train.toml` `[matrix]`: 8 configurations × seeds 2026112701/02/03 (distinct from the budget-run seed), iterations ct 80,000, mri 40,000, both 80,000. `run_matrix.py --status` lists 24 pending jobs.
 - Test fix: the evaluation and matrix tests appended their own `[matrix]` to a copy of the shipped `train.toml`; they now strip the shipped table first (`_without_matrix`).
+
+
+## 2026-11-27 – 2026-12-01: training matrix (D-026, EXP-20261127-01) and post-matrix fixes (D-028, D-029)
+
+- **Matrix:** 24 jobs (8 configurations × seeds 2026112701/02/03), started 2026-11-27 09:08 IST from commit `95a3de9` with a clean tree, finished 2026-12-01 11:17 IST (exit 0). Every run recorded `git_dirty: false`. Log: `logs/matrix_runs.log` under the data root.
+  - To keep the tree clean during training, record updates were parked on the data drive and code work ran in a detached worktree (`D:/Papers/medtamper-wt-eval`). The untracked `configs/splits/pilot_v1.csv` (sha `526dcaa19bf0…`) and `pilot_v1.json` (`62ddb46203e6…`) were moved to `archive/repo_untracked/configs/splits/` under the data root.
+- **Validation results (training-time `summary.json`, raw scores, before calibration; the test split is untouched).** Pixel Dice is at the fixed 0.5 threshold.
+volume_auroc (mean ± sd over 3 seeds)
+
+| Family | ct_2d | ct_3 | ct_5 | mri_2d | mri_3 | mri_5 | naive_2d | naive_5 |
+|---|---|---|---|---|---|---|---|---|
+| overall | 0.662 ± 0.013 | 0.780 ± 0.015 | 0.814 ± 0.005 | 0.666 ± 0.017 | 0.886 ± 0.012 | 0.904 ± 0.012 | 0.642 ± 0.009 | 0.778 ± 0.043 |
+| copy_move | 0.907 ± 0.034 | 0.829 ± 0.011 | 0.864 ± 0.006 | 0.922 ± 0.086 | 0.957 ± 0.019 | 0.967 ± 0.005 | 0.822 ± 0.038 | 0.856 ± 0.046 |
+| intensity | 0.604 ± 0.030 | 0.535 ± 0.011 | 0.541 ± 0.006 | 0.522 ± 0.020 | 0.553 ± 0.041 | 0.592 ± 0.034 | 0.550 ± 0.014 | 0.523 ± 0.019 |
+| lesion_insertion | 0.972 ± 0.006 | 0.938 ± 0.005 | 0.946 ± 0.009 | 1.000 ± 0.000 | 1.000 ± 0.001 | 1.000 ± 0.000 | 0.946 ± 0.004 | 0.811 ± 0.045 |
+| noise | 0.817 ± 0.043 | 0.500 ± 0.000 | 0.503 ± 0.003 | 0.890 ± 0.034 | 0.914 ± 0.005 | 0.903 ± 0.011 | 0.823 ± 0.022 | 0.544 ± 0.051 |
+| slice_delete | 0.497 ± 0.002 | 0.703 ± 0.087 | 0.778 ± 0.030 | 0.499 ± 0.001 | 0.810 ± 0.044 | 0.858 ± 0.045 | 0.498 ± 0.002 | 0.698 ± 0.071 |
+| slice_duplicate | 0.500 ± 0.000 | 0.837 ± 0.027 | 0.962 ± 0.007 | 0.500 ± 0.001 | 0.893 ± 0.016 | 0.940 ± 0.011 | 0.500 ± 0.001 | 0.840 ± 0.096 |
+| slice_reorder | 0.500 ± 0.000 | 0.948 ± 0.010 | 0.959 ± 0.008 | 0.500 ± 0.000 | 0.980 ± 0.005 | 0.981 ± 0.007 | 0.500 ± 0.000 | 0.973 ± 0.021 |
+| slice_substitute | 0.500 ± 0.000 | 0.948 ± 0.010 | 0.961 ± 0.008 | 0.496 ± 0.005 | 0.982 ± 0.007 | 0.988 ± 0.003 | 0.500 ± 0.000 | 0.979 ± 0.017 |
+
+slice_auroc (mean ± sd over 3 seeds)
+
+| Family | ct_2d | ct_3 | ct_5 | mri_2d | mri_3 | mri_5 | naive_2d | naive_5 |
+|---|---|---|---|---|---|---|---|---|
+| overall | 0.784 ± 0.014 | 0.856 ± 0.003 | 0.871 ± 0.003 | 0.853 ± 0.009 | 0.933 ± 0.006 | 0.948 ± 0.003 | 0.730 ± 0.007 | 0.792 ± 0.056 |
+| copy_move | 0.934 ± 0.034 | 0.876 ± 0.015 | 0.922 ± 0.008 | 0.978 ± 0.029 | 0.898 ± 0.006 | 0.968 ± 0.003 | 0.852 ± 0.020 | 0.878 ± 0.029 |
+| intensity | 0.649 ± 0.026 | 0.683 ± 0.012 | 0.699 ± 0.005 | 0.732 ± 0.011 | 0.746 ± 0.039 | 0.781 ± 0.012 | 0.574 ± 0.004 | 0.615 ± 0.071 |
+| lesion_insertion | 0.922 ± 0.005 | 0.963 ± 0.003 | 0.970 ± 0.005 | 0.956 ± 0.005 | 0.971 ± 0.001 | 0.979 ± 0.001 | 0.848 ± 0.012 | 0.814 ± 0.073 |
+| noise | 0.785 ± 0.034 | 0.607 ± 0.012 | 0.631 ± 0.005 | 0.907 ± 0.018 | 0.975 ± 0.004 | 0.978 ± 0.007 | 0.787 ± 0.011 | 0.631 ± 0.082 |
+| slice_delete | 0.572 ± 0.012 | 0.972 ± 0.021 | 0.990 ± 0.002 | 0.560 ± 0.008 | 0.920 ± 0.004 | 0.931 ± 0.012 | 0.492 ± 0.007 | 0.933 ± 0.020 |
+| slice_duplicate | 0.562 ± 0.006 | 0.998 ± 0.000 | 1.000 ± 0.000 | 0.538 ± 0.012 | 0.933 ± 0.003 | 0.934 ± 0.004 | 0.485 ± 0.008 | 0.970 ± 0.004 |
+| slice_reorder | 0.564 ± 0.006 | 0.998 ± 0.001 | 0.998 ± 0.001 | 0.580 ± 0.012 | 0.991 ± 0.004 | 0.993 ± 0.003 | 0.497 ± 0.009 | 0.999 ± 0.001 |
+| slice_substitute | 0.565 ± 0.003 | 0.998 ± 0.001 | 0.997 ± 0.003 | 0.564 ± 0.013 | 0.997 ± 0.001 | 0.998 ± 0.001 | 0.499 ± 0.006 | 0.998 ± 0.001 |
+
+pixel_dice (mean ± sd over 3 seeds)
+
+| Family | ct_2d | ct_3 | ct_5 | mri_2d | mri_3 | mri_5 | naive_2d | naive_5 |
+|---|---|---|---|---|---|---|---|---|
+| overall | 0.093 ± 0.003 | 0.252 ± 0.182 | 0.174 ± 0.143 | 0.494 ± 0.067 | 0.585 ± 0.010 | 0.560 ± 0.066 | 0.122 ± 0.024 | 0.138 ± 0.080 |
+| copy_move | 0.083 ± 0.040 | 0.359 ± 0.215 | 0.347 ± 0.168 | 0.694 ± 0.215 | 0.449 ± 0.019 | 0.583 ± 0.147 | 0.111 ± 0.036 | 0.373 ± 0.110 |
+| intensity | 0.029 ± 0.010 | 0.021 ± 0.017 | 0.024 ± 0.021 | 0.034 ± 0.029 | 0.032 ± 0.048 | 0.047 ± 0.039 | 0.027 ± 0.011 | 0.011 ± 0.006 |
+| lesion_insertion | 0.051 ± 0.014 | 0.526 ± 0.391 | 0.331 ± 0.304 | 0.700 ± 0.070 | 0.733 ± 0.008 | 0.659 ± 0.075 | 0.097 ± 0.035 | 0.203 ± 0.143 |
+| noise | 0.075 ± 0.028 | 0.001 ± 0.001 | 0.001 ± 0.002 | 0.517 ± 0.070 | 0.564 ± 0.018 | 0.503 ± 0.096 | 0.132 ± 0.034 | 0.029 ± 0.032 |
+| slice_delete | – | – | – | – | – | – | – | – |
+| slice_duplicate | 0.308 ± 0.091 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.134 ± 0.127 | 0.299 ± 0.023 | 0.349 ± 0.124 | 0.001 ± 0.000 |
+| slice_reorder | 0.305 ± 0.085 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.001 ± 0.000 | 0.887 ± 0.070 | 0.918 ± 0.030 | 0.296 ± 0.038 | 0.034 ± 0.013 |
+| slice_substitute | 0.318 ± 0.092 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.923 ± 0.031 | 0.944 ± 0.014 | 0.306 ± 0.037 | 0.053 ± 0.021 |
+
+- ct_2d: 20261127-091333-ct_2d-seed2026112701, 20261127-114534-ct_2d-seed2026112702, 20261127-142105-ct_2d-seed2026112703; wall 2.53–2.80 h; peak reserved 0.98 GiB
+- ct_3: 20261127-170911-ct_3-seed2026112701, 20261127-204959-ct_3-seed2026112702, 20261128-002549-ct_3-seed2026112703; wall 3.54–3.68 h; peak reserved 0.98 GiB
+- ct_5: 20261128-035817-ct_5-seed2026112701, 20261128-085151-ct_5-seed2026112702, 20261128-134219-ct_5-seed2026112703; wall 4.85–5.23 h; peak reserved 0.98 GiB
+- mri_2d: 20261128-185625-mri_2d-seed2026112701, 20261128-204418-mri_2d-seed2026112702, 20261128-222934-mri_2d-seed2026112703; wall 1.75–1.80 h; peak reserved 0.98 GiB
+- mri_3: 20261129-001440-mri_3-seed2026112701, 20261129-034540-mri_3-seed2026112702, 20261129-071755-mri_3-seed2026112703; wall 3.47–3.54 h; peak reserved 0.98 GiB
+- mri_5: 20261129-104714-mri_5-seed2026112701, 20261129-152249-mri_5-seed2026112702, 20261129-200508-mri_5-seed2026112703; wall 4.60–4.76 h; peak reserved 1.14 GiB
+- naive_2d: 20261130-005105-naive_2d-seed2026112701, 20261130-050439-naive_2d-seed2026112702, 20261130-090623-naive_2d-seed2026112703; wall 3.99–4.22 h; peak reserved 1.14 GiB
+- naive_5: 20261130-130539-naive_5-seed2026112701, 20261130-203803-naive_5-seed2026112702, 20261201-040423-naive_5-seed2026112703; wall 7.31–7.54 h; peak reserved 1.14 GiB
+
+- **Reading:**
+  - slab context is the main effect: slice-structure edits are at chance for every 2D model (0.50) and detected by 3/5-slice models (volume AUROC 0.70–0.99);
+  - modality-specific 5-slice models beat the shared naive model (ct_5 0.814, mri_5 0.904, naive_5 0.778 ± 0.043);
+  - intensity edits are near chance in every configuration (0.52–0.60), as D-025 expected;
+  - CT slab models do not detect noise (volume AUROC exactly 0.500 for ct_3, 0.503 for ct_5). Checked for a data bug: logits of the edited slices differ from the clean volume's (0/703 identical), but score low (median 0.25), so untouched slices dominate the top-k and volume scores tie. `ct_2d` detects noise (0.82);
+  - CT slab pixel heads collapse on some seeds while slice detection holds (lesion-insertion Dice ct_3 0.742 / 0.761 / 0.075; ct_5 0.645 / 0.311 / 0.037);
+  - slice-structure edits mark whole slices, so CT slab pixel Dice is 0.000 on them at slice AUROC ≥ 0.99;
+  - peak reserved VRAM ≤ 1.14 GiB (limit 10 GB).
+- **Fixes adopted before any test access:** D-028 (validation-chosen pixel threshold; slice edits scored by `slice_hit_rate`; CT 2D + 5-slice fusion) and D-029 (seed ensembles; MRI 2D + 5-slice fusion). Rules were written to DECISIONS before the code.
+- **Bug fixed (found on the first two matrix runs):** `calibration/run.py` required the run model to have exactly {pipeline, modality, slab}, but `train_config` resolves `ct_input` and `pos_weight` into every run, so every matrix run failed calibration with "Invalid source model". Training-only keys are now accepted, CT runs with `ct_input != hu1000` are refused, the artifact `model` keeps the three keys the Rust reader accepts, and the report records `training_model`. All 24 runs are calibrated after the matrix from committed code.
+- **Evaluation code added (2026-11-27, worktree, then brought into the main tree on 2026-12-01):** E2/E6 trust driver (`evaluate_trust.py`, decision mirror checked against the verifier's observed action on every row), E8 external driver (`evaluate_external.py`; CT-GAN per D-027, MedForge image AUROC and box localization), shared interval engine (`evaluation/intervals.py`), MedForge index (`derived/external/medforge/v1`, index sha `761887b9…`: 9,998 real + 20,088 fake, 10,267 edit / 9,821 remove, 10 editors). Null policy rules arrive as pandas NA in an Arrow string column; fixed with a regression test.
+- **Tests:** 750 passed, 1 skipped (main tree, 2026-12-01); ruff clean.

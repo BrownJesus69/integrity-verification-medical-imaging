@@ -765,6 +765,7 @@ dependencies = [
 name = "inference"
 version = "0.1.0"
 dependencies = [
+ "dicom-integrity",
  "hex",
  "ort",
  "serde",

@@ -13,6 +13,9 @@ from medtamper.data.cache import LocalizerError, external_directory, safe_path, 
 from medtamper.evaluation.calibration_metrics import band_metrics, probability_metrics
 
 IDENTITY = ["sample_id", "dataset", "subject_id", "family"]
+# The keys the Rust calibration reader accepts; training-only keys stay in the report.
+MODEL_KEYS = ("pipeline", "modality", "slab")
+TRAINING_KEYS = ("ct_input", "pos_weight")
 
 
 def load_predictions(run_dir: Path) -> tuple[pd.DataFrame, dict[str, Any], str]:
@@ -61,13 +64,18 @@ def _load_predictions(run_dir: Path) -> tuple[pd.DataFrame, dict[str, Any], str]
         raise CalibrationError("Prediction family or dataset disagrees with manifest")
     model = resolved["runs"][resolved["run_name"]]
     if (
-        set(model) != {"pipeline", "modality", "slab"}
+        not isinstance(model, dict)
+        or not set(MODEL_KEYS) <= set(model)
+        or not set(model) <= {*MODEL_KEYS, *TRAINING_KEYS}
         or (model["pipeline"], model["modality"])
         not in (("branch", "ct"), ("branch", "mri"), ("naive", "both"))
         or type(model["slab"]) is not int
         or model["slab"] not in (1, 3, 5)
     ):
         raise CalibrationError("Invalid source model")
+    if model.get("ct_input", "hu1000") != "hu1000":
+        # Inference (Python and Rust) reproduces only the hu1000 CT input representation.
+        raise CalibrationError("Calibration supports only the hu1000 CT input")
     frame["modality"] = frame.dataset.map({"lidc": "ct", "msd": "mri"})
     if model["modality"] != "both" and (frame.modality != model["modality"]).any():
         raise CalibrationError("Prediction modality disagrees with source model")
@@ -231,7 +239,7 @@ def calibrate_run(
         "schema": "medtamper.calibration/1",
         "version": cfg["version"],
         **identity,
-        "model": resolved["runs"][resolved["run_name"]],
+        "model": {key: resolved["runs"][resolved["run_name"]][key] for key in MODEL_KEYS},
         "slice_calibration": primary["slice_calibration"],
         "volume": {"aggregator": cfg["aggregator"], "k": cfg["k"]},
         "band": primary["band"],
@@ -247,6 +255,7 @@ def calibrate_run(
         "schema": "medtamper.calibration-report/1",
         "version": cfg["version"],
         **identity,
+        "training_model": resolved["runs"][resolved["run_name"]],
         "interpretation": "Statistical suspicion, never cryptographic proof. in_sample is not an "
         "estimate; LOSO is within validation and is not held-out test performance.",
         "counts": {

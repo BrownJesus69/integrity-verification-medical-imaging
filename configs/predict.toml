@@ -1,7 +1,12 @@
 version = "v1"
 output_dir = "experiments/predictions"
 batch_size = 8
+# Pre-registered mask threshold: validation predictions use it, and test reports Dice at it as dice_fixed.
 pixel_threshold = 0.5
+# D-028: each run's test/external mask threshold is chosen on validation from this grid, over the
+# volumes of these trained local families (see python/src/medtamper/calibration/pixel.py).
+pixel_threshold_grid = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]
+pixel_threshold_families = ["copy_move", "intensity", "lesion_insertion", "noise"]
 region_thresholds = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
 region_min_voxels = 10
 region_families = ["clean", "copy_move", "lesion_insertion", "inpaint", "lesion_removal"]

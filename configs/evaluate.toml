@@ -9,6 +9,16 @@ coverages = [0.8, 0.9]
 ece_bins = 15
 removal_strata_voxels = [0, 20000, 40000, 60001]
 
+# E2/E6 (plans/phase4k-trust-eval.md): full trust simulation observations on the test split.
+[trust]
+observations = "derived/trust_sim/v2/observations.parquet"   # data-root relative
+observations_sha256 = "9a02863c6d49d74bb51b2a93de67813baa8301fd089216cf60de9f21240a6009"
+detector_methods = ["youden", "fpr"]
+fpr_max = 0.05
+missing_scenario = "stripped"
+post_sign_scenario = "source_signed"
+signed_after_tamper_scenario = "signed_after_tamper"
+
 [[comparisons]]
 experiment = "E3"
 a = "ct_2d"

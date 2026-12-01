@@ -3,6 +3,7 @@
 pub mod calibration;
 pub mod ct;
 pub mod fixture;
+pub mod mri;
 pub mod ort_backend;
 use std::path::PathBuf;
 /// Localization validation and execution failures.

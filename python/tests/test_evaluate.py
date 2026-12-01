@@ -19,6 +19,7 @@ from medtamper.evaluation.detection import auprc
 from medtamper.evaluation.metrics import auroc
 from medtamper.evaluation.stats import EvaluationError, paired_bootstrap_ci
 from medtamper.evaluation.tables import (
+    SLICE_EDITS,
     Measure,
     Predictions,
     build_tables,
@@ -74,6 +75,7 @@ def synthetic() -> Predictions:
                         **identity,
                         "changed_voxels": changed,
                         "dice": 0.2 + subject / 10 if changed else 1.0,
+                        "dice_fixed": 0.1 + subject / 10 if changed else 1.0,
                         "iou": 0.1 + subject / 20 if changed else 1.0,
                         "hd95_mm": 2.0 if changed else None,
                         "dice_reason": None,
@@ -200,11 +202,41 @@ def test_detection_and_localization(synthetic: Predictions, settings: dict[str, 
     measure = _measure(entries, "slice_auroc")
     ct_slices = slices.loc[slices.modality == "ct"]
     assert measure.statistic(measure.frame) == auroc(ct_slices.label, ct_slices.p_platt)
-    measure = _measure(entries, "dice")
-    assert measure.statistic(measure.frame)["value"] == pytest.approx(
-        ct.loc[ct.changed_voxels > 0, "dice"].mean()
-    )
-    assert measure.frame.changed_voxels.min() > 0
+    pixel = ct.loc[(ct.changed_voxels > 0) & ~ct.family.isin(SLICE_EDITS)]
+    for column in ("dice", "dice_fixed", "iou"):
+        measure = _measure(entries, column)
+        assert measure.statistic(measure.frame)["value"] == pytest.approx(pixel[column].mean())
+        assert measure.frame.changed_voxels.min() > 0
+        assert not measure.frame.family.isin(SLICE_EDITS).any()
+
+
+def test_slice_edits_scored_by_slice(synthetic: Predictions, settings: dict[str, Any]) -> None:
+    slices = synthetic.slices
+    edited = slices.family.isin(SLICE_EDITS)
+    # Only z=1 is edited; subject 0 puts its maximum on z=1, subject 1 ties z=0 and z=1
+    # (lowest z wins, so a miss), every other subject peaks on unedited z=2.
+    slices.loc[edited, "label"] = (slices.loc[edited, "z"] == 1).astype(int)
+    slices.loc[edited, "logit"] = slices.loc[edited, "z"].astype(float)
+    first = edited & (slices.subject_id == "0")
+    slices.loc[first, "logit"] = slices.loc[first, "z"].map({0: 0.0, 1: 5.0, 2: 1.0})
+    second = edited & (slices.subject_id == "1")
+    slices.loc[second, "logit"] = slices.loc[second, "z"].map({0: 5.0, 1: 5.0, 2: 1.0})
+    entries = measures(synthetic, settings)
+    for family in SLICE_EDITS:
+        assert not any(
+            m.family == family and m.metric in ("dice", "iou", "dice_fixed", "hd95_mm")
+            for m in entries
+        )
+        measure = _measure(entries, "slice_hit_rate", family)
+        assert measure.statistic(measure.frame)["value"] == pytest.approx(1 / 6)
+    measure = _measure(entries, "slice_hit_rate")
+    assert measure.statistic(measure.frame)["value"] == pytest.approx(1 / 6)
+    measure = _measure(entries, "slice_hit_rate", "volumetric")
+    assert measure.statistic(measure.frame)["value"] == pytest.approx(1 / 6)
+    assert not any(m.metric == "slice_hit_rate" and m.family == "copy_move" for m in entries)
+    synthetic.samples = synthetic.samples.drop(columns="dice_fixed")
+    with pytest.raises(EvaluationError, match="pre-registered"):
+        prepare(synthetic)
 
 
 def test_removal_strata(synthetic: Predictions, settings: dict[str, Any]) -> None:
@@ -404,6 +436,8 @@ def matrix_files(
             regions = synthetic.regions.loc[synthetic.regions.sample_id.isin(samples.sample_id)]
             for table, frame in (("samples", samples), ("slices", slices), ("regions", regions)):
                 frame.to_parquet(pred / f"{table}.parquet", index=False)
+            threshold = root / "experiments/pixel_threshold/v1" / run_id / "pixel_threshold.json"
+            _write_json(threshold, {"run_id": run_id, "threshold": 0.5})
             _write_json(
                 pred / "manifest.json",
                 {
@@ -417,6 +451,7 @@ def matrix_files(
                     },
                     "run_config_sha256": sha256(experiment / "config.json"),
                     "checkpoint_sha256": sha256(checkpoint),
+                    "pixel_threshold_sha256": sha256(threshold),
                 },
             )
             cal = root / "experiments/calibration/v2" / run_id
@@ -457,6 +492,18 @@ def test_driver_hash(driver: Any, matrix_files: tuple[Path, Path]) -> None:
     table = next((root / "experiments/predictions/v1/test").glob("*/slices.parquet"))
     table.write_bytes(b"changed")
     with pytest.raises(EvaluationError, match="Table hash mismatch"):
+        driver.evaluate_matrix(repo, root)
+    assert not (repo / "results").exists()
+
+
+def test_driver_pixel_threshold(driver: Any, matrix_files: tuple[Path, Path]) -> None:
+    repo, root = matrix_files
+    artifact = next((root / "experiments/pixel_threshold/v1").glob("mri_2d-*/*.json"))
+    artifact.write_text('{"threshold": 0.3}', encoding="utf-8")
+    with pytest.raises(EvaluationError, match="Pixel threshold artifact mismatch"):
+        driver.evaluate_matrix(repo, root)
+    artifact.unlink()
+    with pytest.raises(EvaluationError, match=r"missing pixel_threshold.json"):
         driver.evaluate_matrix(repo, root)
     assert not (repo / "results").exists()
 

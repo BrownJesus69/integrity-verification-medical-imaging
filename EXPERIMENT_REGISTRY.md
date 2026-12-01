@@ -230,3 +230,22 @@ Template:
 - **CT is again at the top of the grid** (+0.012 from 40k to 80k, against +0.026 from 20k to 40k). Further CT gains from training length alone are possible but shrinking; this is reported as a limitation, and the grid is not extended again.
 - Status: done; budgets frozen in D-026 (CT 80,000, MRI 40,000, naive 80,000).
 - Reproduction command: `cd python; uv run python scripts/train_localizer.py --run <ct_3|mri_3> --iterations <B>`
+
+
+## EXP-20261127-01: training matrix (D-026)
+- Question: per-configuration detection and localization of the 8 matrix configurations (CT/MRI 2D, 3- and 5-slice branch models; naive 2D and 5-slice), three training seeds each.
+- Test-split exposure: none yet (validation only).
+- Code identity: commit `95a3de9`, `git_dirty: false` on all 24 runs.
+- Budgets: CT 80,000, MRI 40,000, naive 80,000 iterations (D-026); seeds 2026112701/02/03; delta backend; last-iteration weights.
+- Runs:
+- ct_2d: 20261127-091333-ct_2d-seed2026112701, 20261127-114534-ct_2d-seed2026112702, 20261127-142105-ct_2d-seed2026112703; wall 2.53–2.80 h; peak reserved 0.98 GiB
+- ct_3: 20261127-170911-ct_3-seed2026112701, 20261127-204959-ct_3-seed2026112702, 20261128-002549-ct_3-seed2026112703; wall 3.54–3.68 h; peak reserved 0.98 GiB
+- ct_5: 20261128-035817-ct_5-seed2026112701, 20261128-085151-ct_5-seed2026112702, 20261128-134219-ct_5-seed2026112703; wall 4.85–5.23 h; peak reserved 0.98 GiB
+- mri_2d: 20261128-185625-mri_2d-seed2026112701, 20261128-204418-mri_2d-seed2026112702, 20261128-222934-mri_2d-seed2026112703; wall 1.75–1.80 h; peak reserved 0.98 GiB
+- mri_3: 20261129-001440-mri_3-seed2026112701, 20261129-034540-mri_3-seed2026112702, 20261129-071755-mri_3-seed2026112703; wall 3.47–3.54 h; peak reserved 0.98 GiB
+- mri_5: 20261129-104714-mri_5-seed2026112701, 20261129-152249-mri_5-seed2026112702, 20261129-200508-mri_5-seed2026112703; wall 4.60–4.76 h; peak reserved 1.14 GiB
+- naive_2d: 20261130-005105-naive_2d-seed2026112701, 20261130-050439-naive_2d-seed2026112702, 20261130-090623-naive_2d-seed2026112703; wall 3.99–4.22 h; peak reserved 1.14 GiB
+- naive_5: 20261130-130539-naive_5-seed2026112701, 20261130-203803-naive_5-seed2026112702, 20261201-040423-naive_5-seed2026112703; wall 7.31–7.54 h; peak reserved 1.14 GiB
+- Validation (training-time `summary.json`; mean ± sd over seeds): see RESEARCH_LOG 2026-11-27 – 2026-12-01. Overall volume AUROC ct_2d 0.662, ct_3 0.780, ct_5 0.814, mri_2d 0.666, mri_3 0.886, mri_5 0.904, naive_2d 0.642, naive_5 0.778.
+- Status: training done 2026-12-01 11:17 IST. Pending: calibration, the validation threshold pass and test prediction (D-028), evaluation.
+- Reproduction command: `cd python; uv run python scripts/run_matrix.py --next 24`

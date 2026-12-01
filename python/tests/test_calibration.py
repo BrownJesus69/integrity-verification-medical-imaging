@@ -279,6 +279,45 @@ def test_artifact_schema(synthetic: tuple[Path, str], cfg: dict[str, Any], metho
     )
 
 
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ({"ct_input": "hu1000", "pos_weight": 1.0}, None),
+        ({"ct_input": "windows", "pos_weight": 1.0}, "hu1000 CT input"),
+        ({"ct_input": "hu1000", "unexpected": 1}, "Invalid source model"),
+    ],
+)
+def test_resolved_training_keys(
+    synthetic: tuple[Path, str], cfg: dict[str, Any], extra: dict[str, Any], message: str | None
+) -> None:
+    """Runs resolved by train_config carry training-only keys; the artifact keeps Rust's three."""
+    root, run_id = synthetic
+    path = root / "experiments" / run_id / "config.json"
+    config = json.loads(path.read_text())
+    config["runs"]["ct_3"].update(extra)
+    write_json(path, config)
+    calibration_toml = repo_root() / "configs/calibration.toml"
+    if message is not None:
+        with pytest.raises(CalibrationError, match=message):
+            calibrate_run(root, "experiments", run_id, cfg, calibration_toml)
+        return
+    report = calibrate_run(root, "experiments", run_id, cfg, calibration_toml)
+    output = root / "experiments/calibration" / cfg["version"] / run_id
+    artifact = json.loads((output / "calibration.json").read_text())
+    assert artifact["model"] == {"pipeline": "branch", "modality": "ct", "slab": 3}
+    assert report["training_model"] == config["runs"]["ct_3"]
+
+
+def test_resolved_matrix_run_config(cfg: dict[str, Any]) -> None:
+    """Every shipped matrix run, as train_config resolves it, passes the model check."""
+    training = train_config()
+    for name in training["matrix"]["runs"]:
+        model = training["runs"][name]
+        assert {"pipeline", "modality", "slab"} <= set(model)
+        assert set(model) <= {"pipeline", "modality", "slab", "ct_input", "pos_weight"}
+        assert model["ct_input"] == "hu1000"
+
+
 def test_manifest_and_prediction_guards(synthetic: tuple[Path, str]) -> None:
     """Reject a changed manifest, non-validation samples, and nonfinite logits."""
     root, run_id = synthetic
