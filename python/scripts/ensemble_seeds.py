@@ -48,17 +48,30 @@ def evaluate(repo: Path, root: Path, split: str) -> Path:
     if output.exists():
         raise EvaluationError(f"Refusing to overwrite evaluation output: {output}")
     root = external_directory(root)
-    if split == "val":
-        jobs, inputs = validation_inputs(
-            root, training, calibration_config(repo), training["matrix"]["runs"]
-        )
-    else:
-        jobs, inputs = load_matrix(
-            root, training, predict_config(repo), calibration_config(repo), split="test"
-        )
-        for prediction in jobs.values():
-            prediction.slices = test_slices(prediction)
-    tables = build_tables(jobs, training, cfg)
+    # One configuration (its three seeds) at a time: all 24 runs' slice tables together do
+    # not fit in laptop memory.
+    inputs: dict[str, str] = {}
+    parts: dict[str, list[pd.DataFrame]] = {}
+    for name in training["matrix"]["runs"]:
+        if split == "val":
+            jobs, found = validation_inputs(root, training, calibration_config(repo), [name])
+        else:
+            jobs, found = load_matrix(
+                root,
+                training,
+                predict_config(repo),
+                calibration_config(repo),
+                split="test",
+                names=[name],
+            )
+            for prediction in jobs.values():
+                prediction.slices = test_slices(prediction)
+        inputs.update(found)
+        single = {**training, "matrix": {**training["matrix"], "runs": [name]}}
+        for table, frame in build_tables(jobs, single, cfg).items():
+            parts.setdefault(table, []).append(frame)
+        del jobs
+    tables = {table: pd.concat(frames, ignore_index=True) for table, frames in parts.items()}
     for name in ("train", "predict", "calibration", "evaluate"):
         inputs[f"repo/configs/{name}.toml"] = sha256(repo / "configs" / f"{name}.toml")
     for relative in (

@@ -1,6 +1,6 @@
 # Project state
 
-_Last updated: 2026-12-01_
+_Last updated: 2026-12-02_
 
 ## Current phase
 **Phases 0, 1 (DICOM integrity), 1b (NIfTI) and 2 (2a metadata/splits, 2b controlled tampering, 2c trust-state simulation) complete.**
@@ -28,8 +28,9 @@ _Last updated: 2026-12-01_
 - **Full-cohort delta cache built and checked (2026-11-25):** 1,494 subjects, 15,301 samples, 230 GB, 0 failures (DATASET_REGISTRY).
 - **Budgets frozen (2026-11-27, D-026):** CT 80,000, MRI 40,000, naive 80,000 iterations; `[matrix]` in `configs/train.toml` (24 jobs).
 - **Training matrix done (2026-11-27 → 2026-12-01, EXP-20261127-01):** 24/24 runs from commit `95a3de9`, all `git_dirty: false`, peak VRAM ≤ 1.14 GiB. Validation: overall volume AUROC ct_5 0.814, mri_5 0.904, naive_5 0.778; slice edits invisible to 2D models; intensity near chance everywhere; CT slab models blind to noise.
-- **Post-matrix fixes (D-028, D-029; code done, not yet run):** validation-chosen pixel threshold, slice edits scored by slice, CT and MRI 2D + 5-slice fusion, seed ensembles. Calibration bug for matrix runs fixed.
-- **Next:** project lead commits; calibrate 24 runs; fusion rules and ensemble dry run on validation; then (deferred together, project lead) CT slab noise/intensity study, validation threshold pass, test scoring and longer CT training.
+- **Post-matrix fixes (D-028, D-029):** code committed (`373810c`, public repository). All 24 runs calibrated. Fusion rules frozen on validation: ct_fused mean (0.855 vs ct_5 0.811), mri_fused mean (0.893, below mri_5 0.906; reported anyway). Seed-ensemble validation dry run: ensemble beats the seed mean for every configuration (+0.008 to +0.041 volume AUROC) but does not fix CT slab noise.
+- **E9 timings (EXP-20261201-02) measured but not citable:** sign/verify carry an unexplained ~1.8 s overhead against the pilot's 0.37 s.
+- **Next (deferred together, project lead):** CT slab noise/intensity study, validation threshold pass, test scoring and longer CT training.
 
 ## Completed
 - Git repository, structure, storage config (`configs/storage.toml`, data root `E:/MedicalTamperData`)
@@ -44,18 +45,18 @@ _Last updated: 2026-12-01_
 - Trust simulation v2, full test split (`derived/trust_sim/v2`, EXP-20261125-01): 2,533 samples × 11 scenarios = 27,863 decisions, all as expected; localization exact 2,288/2,288; tampered samples accepted only when signed after tampering
 
 ## Active (background)
-- Delegated implementation (2026-12-01): seed ensembles + MRI fusion (`plans/phase4n-ensemble-fusion.md`) and MRI end-to-end analysis in Rust (`plans/phase4o-mri-rust-e2e.md`); review pending
+- None.
 
 ## Blocked / awaiting the project lead
 - Cloud uploads: **on hold until instructed** (D-006)
 - Paper drafting: **on hold until instructed** (D-007)
 - Target venue (security / medical imaging / applied AI): undecided
-- Commit the post-matrix working tree (D-028/D-029 code, evaluation drivers, calibration fix) before calibration, so every artifact comes from committed code
+- Go-ahead for the deferred group: CT slab noise/intensity study, validation threshold pass, test scoring, longer CT training
 - Decision before Phase 4 scale-up: full-cohort tampered data does not fit on E: (R-017)
 
 ## Next actions
-1. Commit the post-matrix working tree (project lead)
-2. Calibrate the 24 matrix runs; freeze the CT and MRI fusion rules; seed-ensemble validation dry run
+1. Commit the per-configuration memory fix in `python/scripts/ensemble_seeds.py` and the record updates (project lead)
+2. Profile the E9 sign/verify overhead (~1.8 s, size-independent) and find why the ensemble results recorded no git commit, before any test-split run
 3. Deferred together (project lead): CT slab noise/intensity input study (pilot first), validation threshold pass (D-028), test scoring of all runs, longer CT training (D-026 budget at the top of its grid)
 4. Decide the MSD `lesion_removal` eligibility bias (R-018) before Phase 4 evaluation
 5. Decide full-cohort disk use (R-017) before Phase 4 scale-up

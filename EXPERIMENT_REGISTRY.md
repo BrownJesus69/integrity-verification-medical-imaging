@@ -247,5 +247,16 @@ Template:
 - naive_2d: 20261130-005105-naive_2d-seed2026112701, 20261130-050439-naive_2d-seed2026112702, 20261130-090623-naive_2d-seed2026112703; wall 3.99–4.22 h; peak reserved 1.14 GiB
 - naive_5: 20261130-130539-naive_5-seed2026112701, 20261130-203803-naive_5-seed2026112702, 20261201-040423-naive_5-seed2026112703; wall 7.31–7.54 h; peak reserved 1.14 GiB
 - Validation (training-time `summary.json`; mean ± sd over seeds): see RESEARCH_LOG 2026-11-27 – 2026-12-01. Overall volume AUROC ct_2d 0.662, ct_3 0.780, ct_5 0.814, mri_2d 0.666, mri_3 0.886, mri_5 0.904, naive_2d 0.642, naive_5 0.778.
-- Status: training done 2026-12-01 11:17 IST. Pending: calibration, the validation threshold pass and test prediction (D-028), evaluation.
+- Status: training done 2026-12-01 11:17 IST. Calibrated (v2, all 24) 2026-12-01 from commit `373810c`. Fusion rules frozen on validation: ct_fused mean (0.855 seed-mean volume AUROC vs ct_5 0.811), mri_fused mean (0.893 vs mri_5 0.906). Seed-ensemble validation dry run done 2026-12-02 (`results/phase4/v1/val-ensemble/`): ensemble beats the seed mean on overall volume AUROC for every configuration (+0.008 to +0.041). Details in RESEARCH_LOG 2026-12-01 – 2026-12-02. Pending (deferred together, project lead): validation threshold pass (D-028), test prediction and evaluation, CT slab noise/intensity study, longer CT training.
 - Reproduction command: `cd python; uv run python scripts/run_matrix.py --next 24`
+
+
+## EXP-20261201-02: E9 systems benchmark (preliminary)
+- Question: hashing throughput, sign/verify wall time per series, and ONNX inference latency on CPU (E9).
+- Test-split exposure: none (LIDC-IDRI-0001 and BRATS_001 originals; synthetic hash buffers; random inference inputs).
+- Code identity: commit `373810c`, release build; `configs/bench.toml` (hash 30, series 10, inference 100 repeats; one thread).
+- Models: ONNX exports of the seven seed-1 matrix models plus `naive_5` seed 2 (`20261130-203803-naive_5-seed2026112702`); `naive_5` seed 1 failed export parity (1.07e-4 > atol 1e-4) and was not used.
+- Results: SHA-256 2,777 MB/s, BLAKE3 6,421 MB/s (median, single thread). LIDC-IDRI-0001 (133 objects, 70.0 MB): hash 0.334 s, sign 2.149 s, verify 2.235 s. BRATS_001 (10.6 MB): hash 0.138 s, sign 2.007 s, verify 1.800 s. Inference median per forward pass: CT 180–184 ms, MRI 39–43 ms.
+- Status: **not citable yet.** Sign and verify carry an unexplained ~1.7–1.9 s size-independent overhead with bimodal timings; the E9 pilot measured verify at 0.37 s (CT) / 0.30 s (MRI). Profile before use.
+- Artifacts: `E:/MedicalTamperData/experiments/e9/v1/`; log `logs/e9_bench.log`.
+- Reproduction command: `cd rust; cargo build --release -p verifier -p bench; target/release/medtamper-bench --config ../configs/bench.toml --out <file> hash|series|inference ...`

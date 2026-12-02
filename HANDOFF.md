@@ -1,9 +1,9 @@
 # Handoff
 
-_Session end: 2026-12-01 · branch `main`_
+_Session end: 2026-12-02 · branch `main`_
 
 ## Objective
-Build and evaluate a provenance-aware trust architecture for CT/MRI tamper localization. Done so far: Phases 0–3, the Phase 4 tooling and the 24-run training matrix (EXP-20261127-01, commit `95a3de9`). Post-matrix evaluation fixes (D-028) and seed ensembles / MRI fusion (D-029) are pre-registered. Next: the project lead commits the working tree; then calibrate the 24 runs, freeze the fusion rules and run the ensemble validation dry run. The validation threshold pass, test scoring, longer CT training and the CT slab noise/intensity study run together later, on the project lead's word. Run order: `plans/phase4m-post-matrix-fixes.md`.
+Build and evaluate a provenance-aware trust architecture for CT/MRI tamper localization. Done so far: Phases 0–3, the Phase 4 tooling and the 24-run training matrix (EXP-20261127-01, commit `95a3de9`). Post-matrix evaluation fixes (D-028) and seed ensembles / MRI fusion (D-029) are pre-registered. Done since: commit `373810c` (public repository), all 24 runs calibrated, fusion rules frozen (both `mean`), seed-ensemble validation dry run, E9 timings (not citable yet). The validation threshold pass, test scoring, longer CT training and the CT slab noise/intensity study run together later, on the project lead's word. Run order: `plans/phase4m-post-matrix-fixes.md`.
 
 ## Read first
 `PROJECT_STATE.md` → `MASTER_PLAN.md` → `docs/architecture.md` → `DECISIONS.md` (D-017 tampering, D-018 MSD patient grouping, D-019 trust simulation, D-020 ML environment, D-021 localizer design, D-022 calibration and Rust inference contract) → `EXPERIMENT_REGISTRY.md` (EXP-20261123-01…03) → `RISKS.md` → `DATASET_REGISTRY.md`
@@ -50,7 +50,7 @@ An interrupted cache build leaves `manifest.partial.json`. Training refuses the 
 - None.
 
 ## Exact next steps
-1. **Project lead:** commit the working tree (Phases 2b–4 code and records; leave `pilot_v1.*` out). Phase 4 matrix runs should start from a commit.
+1. **Project lead:** commit the `ensemble_seeds.py` memory fix and the 2026-12-02 record updates. Before the deferred group: profile E9 sign/verify (~1.8 s size-independent overhead, bimodal) and find why `val-ensemble` recorded `git.commit = null`. The ensemble script takes ~11 h single-core for validation (2,000-resample bootstrap).
 2. **Full-cohort delta build: done 2026-11-25.** 1,494 subjects, 15,301 samples, 230 GB; pilot cross-check and spot check passed. Counts are in DATASET_REGISTRY. Rebuild command, if ever needed: `cd python; uv run python scripts/build_delta_cache.py --dataset all --split all --workers 2`.
 3. **After the build:**
    - run `scripts/bench_loader.py` on real data (legacy vs delta, crop-first);

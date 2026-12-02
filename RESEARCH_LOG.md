@@ -382,3 +382,48 @@ pixel_dice (mean ± sd over 3 seeds)
 - **Bug fixed (found on the first two matrix runs):** `calibration/run.py` required the run model to have exactly {pipeline, modality, slab}, but `train_config` resolves `ct_input` and `pos_weight` into every run, so every matrix run failed calibration with "Invalid source model". Training-only keys are now accepted, CT runs with `ct_input != hu1000` are refused, the artifact `model` keeps the three keys the Rust reader accepts, and the report records `training_model`. All 24 runs are calibrated after the matrix from committed code.
 - **Evaluation code added (2026-11-27, worktree, then brought into the main tree on 2026-12-01):** E2/E6 trust driver (`evaluate_trust.py`, decision mirror checked against the verifier's observed action on every row), E8 external driver (`evaluate_external.py`; CT-GAN per D-027, MedForge image AUROC and box localization), shared interval engine (`evaluation/intervals.py`), MedForge index (`derived/external/medforge/v1`, index sha `761887b9…`: 9,998 real + 20,088 fake, 10,267 edit / 9,821 remove, 10 editors). Null policy rules arrive as pandas NA in an Arrow string column; fixed with a regression test.
 - **Tests:** 750 passed, 1 skipped (main tree, 2026-12-01); ruff clean.
+
+## 2026-12-01 – 2026-12-02: calibration of the 24 matrix runs, fusion rules, seed-ensemble validation dry run, E9 timings
+
+- **Code identity:** commit `373810c` (D-028/D-029 code, evaluation drivers, calibration fix, MRI end-to-end in Rust), pushed to the public repository. One later change is uncommitted: `python/scripts/ensemble_seeds.py` now loads one configuration (three seeds) at a time. Loading all 24 runs' slice tables at once raised `MemoryError`.
+- **Calibration (D-022, `configs/calibration.toml` v2):** all 24 runs calibrated on validation: `experiments/calibration/v2/<run_id>/` under the data root; log `logs/calibrate_matrix.log`. Counts per run:
+  - CT: 151 subjects, 1,359 volumes (151 clean, 1,208 tampered), 342,929 slices;
+  - MRI: 96 subjects, 864 volumes (96 / 768), 133,820 slices;
+  - naive: 247 subjects, 2,223 volumes (247 / 1,976), 476,749 slices.
+  - The session restarted at 21/24; the three `naive_5` runs were rerun.
+- **Fusion rules frozen on validation (D-028 fix 3, D-029):** `experiments/fusion/v1/<system>/selection.json` (schema `medtamper.fusion-selection/1`, input hashes recorded); top-k k = 3.
+
+| System | Parts (seed-mean overall volume AUROC) | max | mean | Chosen |
+|---|---|---|---|---|
+| ct_fused | ct_2d 0.660, ct_5 0.811 | 0.853 | 0.855 | mean |
+| mri_fused | mri_2d 0.666, mri_5 0.906 | 0.892 | 0.893 | mean |
+
+  - CT fusion beats both parts on every seed (mean rule 0.862 / 0.853 / 0.849 against ct_5 0.808 / 0.817 / 0.809).
+  - MRI fusion is *below* mri_5 on every seed (0.896 / 0.910 / 0.872 against 0.906 / 0.917 / 0.895). The rule is frozen as pre-registered and `mri_fused` will be reported on test regardless. A plausible but untested reading: mri_5 already detects noise (0.90), so the slice-blind 2D scores add little on MRI and dilute it.
+- **Seed-ensemble validation dry run (D-029):** `results/phase4/v1/val-ensemble/` (`ensemble_per_config`, `ensemble_vs_single`, `inputs.json`); 2,000 paired patient-bootstrap resamples. It ran 21:59 → 09:10 IST (11.2 h on one CPU core, about 1.8 GB RAM); the bootstrap over slice-level AUROC dominates the time. Overall volume AUROC, ensemble against the mean of the three single seeds:
+
+| Configuration | Modality | Ensemble | Seed mean | Δ [95% CI] |
+|---|---|---|---|---|
+| ct_2d | CT | 0.671 | 0.660 | +0.010 [0.007, 0.014] |
+| ct_3 | CT | 0.803 | 0.789 | +0.014 [0.011, 0.016] |
+| ct_5 | CT | 0.822 | 0.812 | +0.011 [0.007, 0.014] |
+| mri_2d | MRI | 0.678 | 0.666 | +0.012 [0.008, 0.016] |
+| mri_3 | MRI | 0.903 | 0.886 | +0.018 [0.013, 0.022] |
+| mri_5 | MRI | 0.921 | 0.906 | +0.015 [0.011, 0.019] |
+| naive_2d | CT | 0.667 | 0.659 | +0.008 [0.006, 0.011] |
+| naive_2d | MRI | 0.643 | 0.634 | +0.008 [0.005, 0.012] |
+| naive_5 | CT | 0.788 | 0.771 | +0.018 [0.014, 0.021] |
+| naive_5 | MRI | 0.838 | 0.797 | +0.041 [0.033, 0.048] |
+
+  - The ensemble beats the seed mean in 2,000/2,000 resamples on overall volume AUROC for every configuration. Across all 520 rows, 291 intervals lie above 0, 2 below 0 (mri_5 slice_duplicate −0.002, naive_2d CT slice_substitute −0.004, both tiny), and 120 are undefined ("class empty": inpaint, metadata and CT lesion_removal have no validation positives in these volumes; some MRI lesion_removal size strata are empty).
+  - The largest gain is naive_5 MRI (+0.041), the configuration with the largest seed spread (sd 0.043).
+  - Ensembling does **not** fix CT slab noise: Δ volume AUROC −0.000 (ct_3) and −0.001 (ct_5). This supports the reading that the noise failure is a model weakness, not seed variance.
+  - Provenance gap: the result files record `git.commit = null` with an empty reason. `_git_revision` returns the commit correctly when rerun (`373810c`, dirty because of the uncommitted ensemble change). The cause at write time is unknown. This is a validation dry run, so it is kept, but the test-split runs must not be accepted without a recorded commit.
+- **E9 systems benchmark (idle machine, release build, `configs/bench.toml`):** `experiments/e9/v1/` under the data root; log `logs/e9_bench.log`; 13/13 measurements exit 0.
+  - Hashing (single thread, in memory): SHA-256 median 2,777 MB/s, BLAKE3 6,421 MB/s (BLAKE3 is benchmark-only; manifests stay SHA-256).
+  - Series, LIDC-IDRI-0001 (133 DICOM objects, 70.0 MB, manifest 44,037 B; 10 repeats, CLI wall time including process start): hash median 0.334 s, in-process digest 0.327 s, sign 2.149 s (p5 1.264, p95 2.368), verify 2.235 s (p5 1.223, p95 2.363); provenance `Valid`.
+  - Series, BRATS_001 (one NIfTI, 10.6 MB, manifest 1,209 B): hash 0.138 s, digest 0.134 s, sign 2.007 s, verify 1.800 s (p5 0.596, p95 2.153); provenance `Valid`.
+  - ONNX inference (CPU, one intra-op thread, warm batch-1 calls, 100 repeats, model load excluded), median per forward pass: CT 512×512 input ct_2d 183 ms, ct_3 180 ms, ct_5 183 ms, naive_2d 180 ms, naive_5 184 ms; MRI input mri_2d 40 ms, mri_3 41 ms, mri_5 43 ms, naive_2d 39 ms, naive_5 40 ms.
+  - **Unexplained, not citable yet:** sign and verify take ~1.7–1.9 s more than hashing on both inputs, independent of input size, and the timings are bimodal (p5 about half the median). The E9 pilot measured verify at 0.37 s per CT series and 0.30 s per MRI volume. This needs a profile before any E9 latency figure is used.
+  - **ONNX export:** the seven seed-1 models exported with parity inside atol 1e-4. `naive_5` seed 1 failed parity (max abs diff 1.07e-4 at [1, 5, 256, 256]). The tolerance was not changed; `naive_5` seed 2 (`20261130-203803-naive_5-seed2026112702`) passed and was used for E9 instead. This must be reported with E9.
+- Test split: untouched.
