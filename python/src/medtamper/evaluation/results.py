@@ -24,7 +24,10 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _git_revision(directory: Path) -> dict[str, Any]:
+GIT_ATTEMPTS = 3
+
+
+def _git_once(directory: Path) -> dict[str, Any]:
     try:
         head, status = [
             subprocess.run(
@@ -33,10 +36,36 @@ def _git_revision(directory: Path) -> dict[str, Any]:
             for args in (("rev-parse", "HEAD"), ("status", "--porcelain"))
         ]
     except OSError as exc:
-        return {"commit": None, "dirty": None, "reason": str(exc)}
-    if head.returncode or status.returncode:
-        return {"commit": None, "dirty": None, "reason": (head.stderr or status.stderr).strip()}
+        return {"commit": None, "dirty": None, "reason": str(exc) or type(exc).__name__}
+    for name, done in (("rev-parse HEAD", head), ("status --porcelain", status)):
+        if done.returncode:
+            # The exit code is kept so a failure with empty stderr is still diagnosable.
+            detail = done.stderr.strip() or "no stderr"
+            reason = f"git {name} exited {done.returncode}: {detail}"
+            return {"commit": None, "dirty": None, "reason": reason}
     return {"commit": head.stdout.strip(), "dirty": bool(status.stdout.strip()), "reason": None}
+
+
+def _git_revision(directory: Path) -> dict[str, Any]:
+    """Return commit, dirty flag and reason; transient git failures are retried."""
+    result = _git_once(directory)
+    for _ in range(GIT_ATTEMPTS - 1):
+        if result["commit"] is not None:
+            break
+        result = _git_once(directory)
+    return result
+
+
+def require_commit(repo: Path) -> dict[str, Any]:
+    """Return the git state of ``repo`` or refuse when no commit can be recorded.
+
+    Test-split results must be traceable to code, so callers check this before any
+    expensive work and again when writing.
+    """
+    git = _git_revision(Path(repo))
+    if git["commit"] is None:
+        raise EvaluationError(f"Refusing to write results without a git commit: {git['reason']}")
+    return git
 
 
 def _scalar(value: Any) -> Any:
@@ -53,6 +82,7 @@ def write_results(
     config: Path,
     seed: int,
     repo: Path | None = None,
+    commit_required: bool = False,
 ) -> dict[str, Any]:
     """Write <output>.csv and <output>.json, preserving row order and sorting columns.
 
@@ -60,7 +90,8 @@ def write_results(
     schema/provenance fields in every row; the JSON companion retains metadata
     even for empty tables. None is allowed; NaN and infinity are refused in either
     format before any output is written. Cells must be JSON scalar values.
-    Git failure is recorded explicitly as unknown, not interpreted as a clean tree.
+    Git failure is recorded explicitly as unknown, not interpreted as a clean tree;
+    with ``commit_required`` (test-split results) it is refused before anything is written.
     Files have UTF-8 encoding, LF newlines and no timestamp or absolute input paths.
     """
     output, predictions, config = Path(output), Path(predictions), Path(config)
@@ -81,7 +112,8 @@ def write_results(
             "config_sha256": _sha256(config),
             "seed": seed,
         }
-        git = _git_revision(Path(repo) if repo is not None else Path(__file__).resolve().parent)
+        directory = Path(repo) if repo is not None else Path(__file__).resolve().parent
+        git = require_commit(directory) if commit_required else _git_revision(directory)
         document = {
             "schema": SCHEMA,
             "input_provenance": provenance,

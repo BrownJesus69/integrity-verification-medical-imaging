@@ -57,6 +57,23 @@ struct SeriesArgs {
     source_ref: Option<String>,
 }
 
+/// Pass the verifier absolute, platform-native paths. On Windows this turns `E:/a/b`
+/// (as MSYS shells pass it) into `E:\a\b`; E9 timings taken with forward-slash series
+/// paths showed 0.3–2 s of extra, run-to-run variable latency outside the verifier.
+fn normalized(args: &SeriesArgs) -> Result<SeriesArgs> {
+    let absolute = |path: &PathBuf| {
+        std::path::absolute(path).with_context(|| format!("resolving {}", path.display()))
+    };
+    Ok(SeriesArgs {
+        verifier: absolute(&args.verifier)?,
+        key: absolute(&args.key)?,
+        trust_store: absolute(&args.trust_store)?,
+        series: absolute(&args.series)?,
+        modality: args.modality.clone(),
+        source_ref: args.source_ref.clone(),
+    })
+}
+
 #[derive(Args)]
 struct InferenceArgs {
     #[arg(long)]
@@ -400,6 +417,7 @@ fn main() -> Result<()> {
     let (subcommand, measurements) = match &cli.command {
         BenchCommand::Hash => ("hash", hash_benchmark(&config)?),
         BenchCommand::Series(args) => {
+            let args = &normalized(args)?;
             ensure_outside_series(&out, &args.series)?;
             // Explicit manifest paths keep temporary writes outside the input directory.
             let temp_root = std::env::temp_dir().canonicalize()?;

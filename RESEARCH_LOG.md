@@ -424,6 +424,34 @@ pixel_dice (mean ± sd over 3 seeds)
   - Series, LIDC-IDRI-0001 (133 DICOM objects, 70.0 MB, manifest 44,037 B; 10 repeats, CLI wall time including process start): hash median 0.334 s, in-process digest 0.327 s, sign 2.149 s (p5 1.264, p95 2.368), verify 2.235 s (p5 1.223, p95 2.363); provenance `Valid`.
   - Series, BRATS_001 (one NIfTI, 10.6 MB, manifest 1,209 B): hash 0.138 s, digest 0.134 s, sign 2.007 s, verify 1.800 s (p5 0.596, p95 2.153); provenance `Valid`.
   - ONNX inference (CPU, one intra-op thread, warm batch-1 calls, 100 repeats, model load excluded), median per forward pass: CT 512×512 input ct_2d 183 ms, ct_3 180 ms, ct_5 183 ms, naive_2d 180 ms, naive_5 184 ms; MRI input mri_2d 40 ms, mri_3 41 ms, mri_5 43 ms, naive_2d 39 ms, naive_5 40 ms.
-  - **Unexplained, not citable yet:** sign and verify take ~1.7–1.9 s more than hashing on both inputs, independent of input size, and the timings are bimodal (p5 about half the median). The E9 pilot measured verify at 0.37 s per CT series and 0.30 s per MRI volume. This needs a profile before any E9 latency figure is used.
+  - **Superseded by E9 v2 (2026-12-02, below):** sign and verify took ~1.7–1.9 s more than hashing, size-independent and bimodal. The overhead was outside the verifier's own work; v1 latency figures are not used.
   - **ONNX export:** the seven seed-1 models exported with parity inside atol 1e-4. `naive_5` seed 1 failed parity (max abs diff 1.07e-4 at [1, 5, 256, 256]). The tolerance was not changed; `naive_5` seed 2 (`20261130-203803-naive_5-seed2026112702`) passed and was used for E9 instead. This must be reported with E9.
 - Test split: untouched.
+
+## 2026-12-02: E9 sign/verify overhead explained, E9 v2
+
+- **Diagnosis:** the verifier is not slow. Run by hand, `sign` and `verify` of LIDC-IDRI-0001 take 0.33–0.37 s (≈ the 0.33 s digest). The extra time appeared only when the series path reached the verifier with forward slashes (`E:/…`), which is what Git Bash's path conversion produced for the v1 run:
+  - Python harness, same binary and files: verify with a backslash series path 0.33 s on every repeat; with a forward-slash path 0.34 / 2.37 / 0.77 / 0.94 s on some runs.
+  - `medtamper-bench series` from PowerShell (native paths): sign 0.337 s, verify 0.333 s; from Git Bash with Windows paths and `MSYS_NO_PATHCONV=1`: 0.338 / 0.329 s; from Git Bash with converted paths: sign 0.97 s, verify 1.02 s (p95 2.35 s).
+  - Hashing with a forward-slash path stayed fast, and the effect varied run to run, so the extra latency is in the OS file-access path, not in verifier code. Not root-caused further (consistent with on-access file scanning, unproven).
+  - Also found: the release `medtamper-verify.exe` used for v1 was built 2026-11-23, before later Rust changes; rebuilt from `2e88b74`.
+- **Fix:** `medtamper-bench series` now passes the verifier absolute, platform-native paths (`std::path::absolute`), so the measurement no longer depends on the launching shell. E9 is launched from PowerShell.
+- **E9 v2** (`experiments/e9/v2/`, log `logs/e9_bench_v2.log`, 13/13 exit 0; commit `2e88b74` plus the bench path change, uncommitted at run time; release build; idle machine; same `configs/bench.toml`):
+  - SHA-256 2,724 MB/s (512 KiB) / 2,588 MB/s (64 MiB); BLAKE3 6,445 / 5,328 MB/s; single thread, in memory.
+  - LIDC-IDRI-0001 (133 objects, 70.0 MB), median [p5, p95], CLI wall time including process start: hash 0.336 s [0.327, 0.354], sign 0.345 s [0.336, 0.352], verify 0.340 s [0.332, 0.355]; in-process digest 0.333 s.
+  - BRATS_001 (10.6 MB): hash 0.137 s, sign 0.139 s [0.136, 0.143], verify 0.140 s [0.136, 0.144].
+  - ONNX inference per forward pass (CPU, one thread), median: CT inputs 181–186 ms, MRI inputs 39–44 ms; unchanged from v1.
+  - Sign and verify cost about one content digest plus ~10 ms. `naive_5` uses seed 2 (seed 1 failed export parity, see above).
+
+## 2026-12-02 (cont.): results provenance, end-to-end smoke v2, faster ensemble bootstrap
+
+- **Results must record a commit (follow-up to the `git.commit = null` in `val-ensemble`):**
+  - `evaluation/results.py`: git is retried up to 3 times. A failure now records the command and exit code even with empty stderr ("git rev-parse HEAD exited 128: no stderr"), so the 2026-12-01 failure mode is diagnosable next time.
+  - `require_commit(repo)` refuses when no commit can be recorded; `write_results(..., commit_required=True)` refuses before writing anything.
+  - Test-split writers require a commit, checked at the start (before hours of bootstrap) and again at write time: `evaluate_matrix` (split test), `evaluate_trust`, `evaluate_external`, `fuse_pair --test`, `ensemble_seeds --split test`. Validation runs still record an unknown state explicitly instead of failing.
+  - Driver tests now run in a throwaway git repository (`tests/git_repo.py`); new tests cover refusal, retry and the exit-code reason.
+- **End-to-end smoke v2 (EXP-20261202-01):** the same 60 LIDC test-split pilot series and 3 trust scenarios as EXP-20261123-05, now with `analysis/2` and the frozen `configs/consistency.toml`. All 15 check types pass (180/180 decisions; consistency recomputed by `verify` and equal on every row; Rust/Python parity exact on 12 series). `analyze` median 14.9 s per series, `verify` 0.45 s. No accuracy computed; no new test exposure.
+- **Ensemble bootstrap in worker processes:** `ensemble.build_tables(..., workers=N)` and `ensemble_seeds.py --workers N` evaluate each configuration's point and paired intervals in a process pool; each interval restarts the generator from the configured seed, so values do not depend on order or worker count. The paired statistic splits each draw by side with one `groupby` (row order kept) instead of four boolean masks.
+  - Checks: synthetic driver run with 2 workers writes byte-identical files to the serial run; on real data, mri_2d validation with 4 workers took 7.3 min (27 min serial on 2026-12-01) and its 55 + 55 rows are identical to the committed `results/phase4/v1/val-ensemble/` rows.
+  - Expected full validation or test run: ~3 h with 4 workers (11.2 h serial); each worker holds one configuration's frames.
+- **Tests (2026-12-02):** Python 766 passed, ruff and format clean; Rust fmt, clippy `-D warnings` and `cargo test --workspace` pass.

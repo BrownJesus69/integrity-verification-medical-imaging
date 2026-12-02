@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from git_repo import init_repo
 
 from medtamper.calibration.fit import apply_map, topk_mean
 from medtamper.config import ConfigError, evaluate_config, repo_root
@@ -229,6 +230,7 @@ def _value(cfg: dict[str, Any], frame: pd.DataFrame, identity: tuple[str, ...]) 
 def _config_repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     (root / "configs").mkdir(parents=True)
+    init_repo(root)
     for name in ("evaluate", "predict", "calibration", "train"):
         shutil.copyfile(repo_root() / "configs" / f"{name}.toml", root / "configs" / f"{name}.toml")
     return root

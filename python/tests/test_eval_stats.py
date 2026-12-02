@@ -2,12 +2,15 @@
 
 import hashlib
 import json
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
+from git_repo import init_repo
 from scipy.spatial.distance import cdist
 
 from medtamper.evaluation import (
@@ -26,6 +29,7 @@ from medtamper.evaluation import (
     sensitivity_at_fp,
     write_results,
 )
+from medtamper.evaluation.results import require_commit
 
 
 @pytest.fixture
@@ -301,6 +305,61 @@ def test_results_roundtrip(tmp_path: Path, seed: int) -> None:
     )
     assert unknown["git"]["commit"] is unknown["git"]["dirty"] is None
     assert unknown["git"]["reason"]
+
+
+def test_results_commit_required(
+    tmp_path: Path, seed: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    predictions, config = tmp_path / "predictions.csv", tmp_path / "config.toml"
+    predictions.write_bytes(b"label,score\n1,0.5\n")
+    config.write_text(f"seed = {seed}\n", encoding="utf-8")
+    frame = pd.DataFrame({"a": [0.25]})
+    absent = tmp_path / "absent"
+    with pytest.raises(EvaluationError, match="without a git commit"):
+        require_commit(absent)
+    output = tmp_path / "refused"
+    with pytest.raises(EvaluationError, match="without a git commit"):
+        write_results(
+            frame,
+            output,
+            predictions=predictions,
+            config=config,
+            seed=seed,
+            repo=absent,
+            commit_required=True,
+        )
+    assert not output.with_suffix(".csv").exists() and not output.with_suffix(".json").exists()
+    commit = init_repo(tmp_path / "repo")
+    assert require_commit(tmp_path / "repo")["commit"] == commit
+    document = write_results(
+        frame,
+        tmp_path / "kept",
+        predictions=predictions,
+        config=config,
+        seed=seed,
+        repo=tmp_path / "repo",
+        commit_required=True,
+    )
+    assert document["git"]["commit"] == commit
+
+    # A failure with empty stderr keeps the exit code, and a transient failure is retried.
+    calls: list[list[str]] = []
+    real_run = subprocess.run
+
+    def flaky(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        if len(calls) == 1:
+            return subprocess.CompletedProcess(args, 128, "", "")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", flaky)
+    assert require_commit(tmp_path / "repo")["commit"] == commit
+    assert len(calls) == 4
+    monkeypatch.setattr(
+        subprocess, "run", lambda args, **_: subprocess.CompletedProcess(args, 128, "", "")
+    )
+    with pytest.raises(EvaluationError, match="rev-parse HEAD exited 128: no stderr"):
+        require_commit(tmp_path / "repo")
 
 
 @pytest.mark.parametrize(

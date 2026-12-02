@@ -162,6 +162,21 @@ def test_driver(ensemble_files: tuple[Path, Path, list[int]], split: str) -> Non
         module.evaluate(repo, root, split)
 
 
+def test_workers_identical(ensemble_files: tuple[Path, Path, list[int]]) -> None:
+    repo, root, _ = ensemble_files
+    module = driver()
+    serial = module.evaluate(repo, root, "val")
+    kept = serial.with_name("val-ensemble-serial")
+    serial.rename(kept)
+    parallel = module.evaluate(repo, root, "val", workers=2)
+    names = sorted(path.name for path in kept.iterdir())
+    assert names == sorted(path.name for path in parallel.iterdir())
+    for name in names:
+        assert (kept / name).read_bytes() == (parallel / name).read_bytes(), name
+    with pytest.raises(EvaluationError, match="workers"):
+        module.evaluate(repo, root, "test", workers=0)
+
+
 def test_val_hash_rejection(ensemble_files: tuple[Path, Path, list[int]]) -> None:
     repo, root, seeds = ensemble_files
     path = root / f"experiments/ct_2d-{seeds[0]}/val_predictions.parquet"

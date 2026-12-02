@@ -35,14 +35,18 @@ from medtamper.config import (
 )
 from medtamper.data.cache import external_directory, safe_path, sha256
 from medtamper.evaluation.ensemble import build_tables
-from medtamper.evaluation.results import write_results
+from medtamper.evaluation.results import require_commit, write_results
 from medtamper.evaluation.stats import EvaluationError
 
 
-def evaluate(repo: Path, root: Path, split: str) -> Path:
+def evaluate(repo: Path, root: Path, split: str, *, workers: int = 1) -> Path:
     """Write validation dry-run or test ensemble tables once, with input hashes."""
+    if type(workers) is not int or workers < 1:
+        raise EvaluationError("workers must be an integer >= 1")
     if split not in ("val", "test"):
         raise EvaluationError("split must be val or test")
+    if split == "test":
+        require_commit(repo)
     cfg, training = evaluate_config(repo), train_config(repo)
     output = safe_path(repo, f"{cfg['output_dir']}/{cfg['version']}/{split}-ensemble")
     if output.exists():
@@ -68,7 +72,7 @@ def evaluate(repo: Path, root: Path, split: str) -> Path:
                 prediction.slices = test_slices(prediction)
         inputs.update(found)
         single = {**training, "matrix": {**training["matrix"], "runs": [name]}}
-        for table, frame in build_tables(jobs, single, cfg).items():
+        for table, frame in build_tables(jobs, single, cfg, workers=workers).items():
             parts.setdefault(table, []).append(frame)
         del jobs
     tables = {table: pd.concat(frames, ignore_index=True) for table, frames in parts.items()}
@@ -105,6 +109,7 @@ def evaluate(repo: Path, root: Path, split: str) -> Path:
                 config=repo / "configs" / "evaluate.toml",
                 seed=cfg["seed"],
                 repo=repo,
+                commit_required=split == "test",
             )
         staging.rename(output)
     finally:
@@ -118,9 +123,13 @@ def main() -> int:
     """Evaluate the explicitly requested split without fitting or selecting on test."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=("val", "test"), required=True)
+    parser.add_argument("--workers", type=int, default=1, help="Bootstrap worker processes (>= 1)")
     args = parser.parse_args()
     try:
-        logging.info("Wrote ensemble tables to %s", evaluate(repo_root(), data_root(), args.split))
+        logging.info(
+            "Wrote ensemble tables to %s",
+            evaluate(repo_root(), data_root(), args.split, workers=args.workers),
+        )
     except (
         ConfigError,
         EvaluationError,

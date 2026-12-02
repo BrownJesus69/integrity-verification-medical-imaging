@@ -30,7 +30,7 @@ from medtamper.config import (
     train_config,
 )
 from medtamper.data.cache import safe_path, sha256
-from medtamper.evaluation.results import write_results
+from medtamper.evaluation.results import require_commit, write_results
 from medtamper.evaluation.stats import EvaluationError
 from medtamper.evaluation.tables import Predictions, build_tables
 
@@ -193,6 +193,8 @@ def evaluate_matrix(repo: Path, root: Path, *, split: str | None = None, workers
     output = safe_path(repo, f"{cfg['output_dir']}/{cfg['version']}/{split}")
     if output.exists():
         raise EvaluationError(f"Refusing to overwrite evaluation output: {output}")
+    if split == "test":
+        require_commit(repo)
     jobs, inputs = load_matrix(
         root, train_config(repo), predict_config(repo), calibration_config(repo), split
     )
@@ -228,6 +230,7 @@ def evaluate_matrix(repo: Path, root: Path, *, split: str | None = None, workers
                 config=repo / "configs" / "evaluate.toml",
                 seed=cfg["seed"],
                 repo=repo,
+                commit_required=split == "test",
             )
         staging.rename(output)
     finally:

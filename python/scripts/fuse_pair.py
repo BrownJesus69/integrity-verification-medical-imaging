@@ -43,7 +43,7 @@ from medtamper.config import (
 from medtamper.data.cache import external_directory, safe_path, sha256, write_json
 from medtamper.evaluation import fusion
 from medtamper.evaluation.intervals import seed_intervals
-from medtamper.evaluation.results import write_results
+from medtamper.evaluation.results import require_commit, write_results
 from medtamper.evaluation.stats import EvaluationError
 from medtamper.evaluation.tables import Predictions, paired_comparison
 
@@ -177,6 +177,7 @@ def test(repo: Path, root: Path, system: str, *, workers: int = 1) -> Path:
     fusion.pair_modality(system)
     pair = fusion.PAIRS[system]
     cfg = evaluate_config(repo)
+    require_commit(repo)
     training = train_config(repo)
     output = safe_path(repo, f"{cfg['output_dir']}/{cfg['version']}/test-fusion-{system}")
     if output.exists():
@@ -293,6 +294,7 @@ def test(repo: Path, root: Path, system: str, *, workers: int = 1) -> Path:
                 config=repo / "configs" / "evaluate.toml",
                 seed=cfg["seed"],
                 repo=repo,
+                commit_required=True,
             )
         staging.rename(output)
     finally:

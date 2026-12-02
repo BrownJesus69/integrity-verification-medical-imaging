@@ -36,7 +36,7 @@ from medtamper.evaluation.external_tables import (
     medforge_measures,
 )
 from medtamper.evaluation.intervals import seed_intervals
-from medtamper.evaluation.results import write_results
+from medtamper.evaluation.results import require_commit, write_results
 from medtamper.evaluation.stats import EvaluationError
 
 TABLES = {"ctgan": ("samples", "slices", "points"), "medforge": ("images",)}
@@ -162,6 +162,7 @@ def evaluate_external(repo: Path, root: Path, dataset: str, *, workers: int = 1)
     if type(workers) is not int or workers < 1:
         raise EvaluationError("workers must be an integer >= 1")
     cfg = evaluate_config(repo)
+    require_commit(repo)
     output = safe_path(repo, f"{cfg['output_dir']}/{cfg['version']}/test-external-{dataset}")
     if output.exists():
         raise EvaluationError(f"Refusing to overwrite evaluation output: {output}")
@@ -207,6 +208,7 @@ def evaluate_external(repo: Path, root: Path, dataset: str, *, workers: int = 1)
             config=repo / "configs" / "evaluate.toml",
             seed=cfg["seed"],
             repo=repo,
+            commit_required=True,
         )
         staging.rename(output)
     finally:

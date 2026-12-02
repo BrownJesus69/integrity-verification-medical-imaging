@@ -257,6 +257,16 @@ Template:
 - Code identity: commit `373810c`, release build; `configs/bench.toml` (hash 30, series 10, inference 100 repeats; one thread).
 - Models: ONNX exports of the seven seed-1 matrix models plus `naive_5` seed 2 (`20261130-203803-naive_5-seed2026112702`); `naive_5` seed 1 failed export parity (1.07e-4 > atol 1e-4) and was not used.
 - Results: SHA-256 2,777 MB/s, BLAKE3 6,421 MB/s (median, single thread). LIDC-IDRI-0001 (133 objects, 70.0 MB): hash 0.334 s, sign 2.149 s, verify 2.235 s. BRATS_001 (10.6 MB): hash 0.138 s, sign 2.007 s, verify 1.800 s. Inference median per forward pass: CT 180–184 ms, MRI 39–43 ms.
-- Status: **not citable yet.** Sign and verify carry an unexplained ~1.7–1.9 s size-independent overhead with bimodal timings; the E9 pilot measured verify at 0.37 s (CT) / 0.30 s (MRI). Profile before use.
+- Status: **superseded by v2.** v1 sign/verify carried ~1.7–1.9 s of OS file-access latency triggered by forward-slash paths from a Git Bash launch (RESEARCH_LOG 2026-12-02). v2 (`experiments/e9/v2/`, PowerShell launch, bench passes native absolute paths): CT series sign 0.345 s / verify 0.340 s, MRI 0.139 s / 0.140 s, hashing SHA-256 2,724 MB/s, inference unchanged (CT 181–186 ms, MRI 39–44 ms). v2 figures are the citable ones; the code change was uncommitted at run time.
 - Artifacts: `E:/MedicalTamperData/experiments/e9/v1/`; log `logs/e9_bench.log`.
 - Reproduction command: `cd rust; cargo build --release -p verifier -p bench; target/release/medtamper-bench --config ../configs/bench.toml --out <file> hash|series|inference ...`
+
+## EXP-20261202-01: end-to-end smoke test v2 (analysis/2 with frozen consistency checks)
+- Question (functional, no hypothesis): does EXP-20261123-05 still pass with the current verifier, `analysis/2` and the frozen `configs/consistency.toml` (D-023 amendment), with `verify` recomputing the consistency report from its own read?
+- Inputs: identical to EXP-20261123-05 (the same 60 LIDC test-split pilot series, 3 trust scenarios, model `20261123-063825-ct_3`, calibration v2); `configs/e2e.toml` v2 adds `consistency_config`.
+- **Test-split exposure:** none new. Same 5 subjects as v1, same frozen pilot model; no accuracy metric computed, nothing tuned.
+- Code identity: HEAD `2e88b74` with uncommitted changes (bench path normalization, results commit requirement), `summary.json` records `dirty: true`; release verifier rebuilt 2026-12-02.
+- Results (exit 0; 15 check types, 0 failures): digest binding 60/60; provenance, missing, mismatch, advisory, mirror, exit code, consistency recomputed, forensic state preserved: 180/180 each; Rust/Python parity on 12 series (logits max abs diff 0.0, volume score 1.9e-9, state and order equal); inline decision 2/2; mismatched analysis refused 1/1.
+- Latency (shared machine, 4 inference threads): `analyze` median 14.9 s per series (p95 24.1 s; 0.080 s per slice), peak RSS median 2.43 GB; `verify` with consistency recomputation median 0.45 s (p95 0.76 s).
+- Artifacts: `E:/MedicalTamperData/experiments/e2e/v2/` (`summary.json`, `results.parquet`, `analyses/`); log `logs/e2e_smoke_v2.log`.
+- Reproduction command: `cd rust; cargo build --release -p verifier; cd ..\python; uv run python scripts/e2e_smoke.py`

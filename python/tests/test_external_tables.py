@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from git_repo import init_repo
 
 from medtamper.calibration.fit import apply_map, topk_mean
 from medtamper.config import evaluate_config, repo_root
@@ -288,6 +289,7 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
 def external_files(tmp_path: Path, settings: dict[str, Any]) -> tuple[Path, Path]:
     repo = tmp_path / "repo"
     (repo / "configs").mkdir(parents=True)
+    init_repo(repo)
     for name in ("evaluate", "predict", "calibration", "train"):
         shutil.copyfile(repo_root() / "configs" / f"{name}.toml", repo / "configs" / f"{name}.toml")
     evaluate = repo / "configs/evaluate.toml"

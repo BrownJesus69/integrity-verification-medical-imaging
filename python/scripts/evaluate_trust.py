@@ -34,7 +34,7 @@ from medtamper.config import (
     train_config,
 )
 from medtamper.data.cache import safe_path, sha256
-from medtamper.evaluation.results import write_results
+from medtamper.evaluation.results import require_commit, write_results
 from medtamper.evaluation.stats import EvaluationError
 from medtamper.evaluation.tables import prepare
 from medtamper.evaluation.trust_tables import (
@@ -53,6 +53,7 @@ def evaluate_trust(repo: Path, root: Path, *, workers: int = 1) -> Path:
     if type(workers) is not int or workers < 1:
         raise EvaluationError("workers must be an integer >= 1")
     cfg = evaluate_config(repo)
+    require_commit(repo)
     if "trust" not in cfg:
         raise EvaluationError("configs/evaluate.toml has no [trust] table")
     trust = cfg["trust"]
@@ -122,6 +123,7 @@ def evaluate_trust(repo: Path, root: Path, *, workers: int = 1) -> Path:
                 config=repo / "configs" / "evaluate.toml",
                 seed=cfg["seed"],
                 repo=repo,
+                commit_required=True,
             )
         staging.rename(output)
     finally:

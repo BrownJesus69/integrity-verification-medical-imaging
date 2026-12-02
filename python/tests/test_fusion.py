@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from git_repo import init_repo
 
 from medtamper.calibration.fit import apply_map, topk_mean
 from medtamper.config import evaluate_config, repo_root, train_config
@@ -152,6 +153,7 @@ def matrix_files(tmp_path: Path, names: list[str]) -> tuple[Path, Path, list[int
     """A synthetic matrix with validation inputs, calibrations and test predictions."""
     repo = tmp_path / "repo"
     (repo / "configs").mkdir(parents=True)
+    init_repo(repo)
     for name in ("predict", "calibration"):
         shutil.copyfile(repo_root() / f"configs/{name}.toml", repo / f"configs/{name}.toml")
     evaluate = (repo_root() / "configs/evaluate.toml").read_text(encoding="utf-8")
